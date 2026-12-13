@@ -1,3 +1,80 @@
+#imageAnnotationPopup {
+    position: fixed;
+    inset: 3vh 3vw;
+    display: none;
+    flex-direction: column;
+    background: #f7f7f7;
+    color: #111;
+    border: 1px solid #888;
+    box-shadow: 0 8px 28px rgba(0,0,0,0.35);
+    z-index: 20000;
+    font-family: sans-serif;
+    font-size: 13px;
+}
+#imageAnnotationPopup .image-annotation-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 8px;
+    border-bottom: 1px solid #bbb;
+    background: #fff;
+}
+#imageAnnotationPopup .image-annotation-palette {
+    display: grid;
+    grid-template-columns: repeat(32, 18px);
+    gap: 2px;
+}
+#imageAnnotationPopup .image-annotation-tool {
+    border: 1px solid #888;
+    background: #eee;
+    padding: 3px 8px;
+    cursor: pointer;
+}
+#imageAnnotationPopup .image-annotation-tool.active {
+    background: #cfe3ff;
+    border-color: #2266bb;
+}
+#imageAnnotationPopup .image-annotation-swatch {
+    width: 18px;
+    height: 18px;
+    border: 1px solid #777;
+    padding: 0;
+    cursor: pointer;
+}
+#imageAnnotationPopup .image-annotation-swatch.active {
+    outline: 2px solid #111;
+    outline-offset: 1px;
+}
+#imageAnnotationPopup .image-annotation-canvas-wrap {
+    flex: 1;
+    overflow: auto;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 12px;
+    background: #d8d8d8;
+}
+#imageAnnotationCanvas {
+    background: #fff;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.25);
+    touch-action: none;
+    cursor: crosshair;
+    max-width: none;
+}
+#imageAnnotationPopup input[type="range"] {
+    width: 120px;
+}
+#imageAnnotationTextValue {
+    width: 190px;
+}
+#imageAnnotationTextSize {
+    width: 58px;
+}
+
+.spectral-dark { filter: invert(1) hue-rotate(180deg); background: white; }
+.spectral-dark :is(img, video, canvas) { filter: invert(1) hue-rotate(180deg); }
+
 :root {
     color-scheme: light;
 }
@@ -139,6 +216,9 @@ label {
 #underlineButton {
     text-decoration: underline;
 }
+
+.hlButton[aria-pressed="true"] { outline: 2px solid currentColor; outline-offset: 1px; }
+.editor.brush-active { cursor: crosshair; }
 
 .hlButton {
     width: 28px;
@@ -640,6 +720,9 @@ abbrev {
     margin-top: 12px;
 }
 
+.svg-pan-mode svg { cursor: grab; }
+.svg-pan-mode.svg-panning svg { cursor: grabbing; }
+
 .search-results-popup {
     display: none;
     position: fixed;
@@ -655,6 +738,9 @@ abbrev {
 }
 
 .search-results-header {
+    cursor: move;
+    touch-action: none;
+    user-select: none;
     display: flex;
     align-items: center;
     justify-content: space-between;

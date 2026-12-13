@@ -84,6 +84,38 @@ class SpectralWebEditorProvider {
                 return;
             }
 
+            if (message.type === 'exportCopy') {
+                try {
+                    const kind = message.format === 'svg' ? 'svg' : 'html';
+                    const source = document.uri;
+                    const dest = await vscode.window.showSaveDialog({
+                        defaultUri: source.with({ path: source.path + '.export.' + kind }),
+                        filters: { [kind.toUpperCase()]: [kind] },
+                        saveLabel: 'Export Copy'
+                    });
+                    if (!dest) return;
+                    const sameFile = (a, b) => a.toString() === b.toString() ||
+                        (a.scheme === 'file' && b.scheme === 'file' && process.platform === 'win32'
+                            && a.fsPath.toLowerCase() === b.fsPath.toLowerCase());
+                    if (sameFile(dest, source) || sameFile(dest, companionHtmlUri(source))) {
+                        throw Error('Choose a different name from the source and its companion.');
+                    }
+                    const contents = kind === 'svg' ? message.markup : buildSpectralHtmlDocument({
+                        sourceFileName: basename(source), sourceUri: source.toString(),
+                        plainText: message.plainText, editorHtml: message.editorHtml
+                    });
+                    await vscode.workspace.fs.writeFile(dest, Buffer.from(contents, 'utf8'));
+                    if (kind === 'html' && message.copyToClipboard === true) {
+                        try { await vscode.env.clipboard.writeText(contents); }
+                        catch { vscode.window.showWarningMessage('File exported, but clipboard copy failed.'); }
+                    }
+                    vscode.window.setStatusBarMessage('Exported ' + basename(dest), 3000);
+                } catch (error) {
+                    vscode.window.showErrorMessage('Export failed: ' + error.message);
+                }
+                return;
+            }
+
             if (message.type === 'saveAll') {
                 await this.applyWebviewChange(document, message);
                 await this.saveDocumentAndRichLayer(document);
@@ -513,6 +545,7 @@ class SpectralWebEditorProvider {
     getWebviewHtml(webview, document, initialEditorHtml) {
         const nonce = getNonce();
         const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'media', 'editor.js'));
+        const mediaScript = name => webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'media', name));
         const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'media', 'editor.css'));
         const pluginScriptTags = this.getPluginScriptTags(webview, nonce);
         const state = JSON.stringify({
@@ -542,6 +575,10 @@ class SpectralWebEditorProvider {
             <label><input type="checkbox" id="doubleClickMultiwordMode" title="Double-click highlights adjacent space-separated tokens"> Double-click phrase tokens</label>
             <label><input type="checkbox" id="doubleClickPunctuationTokenMode" title="Double-click highlights tokens joined by punctuation separators"> Double-click punctuation tokens</label>
             <label><input type="checkbox" id="doubleClickHyphenatedMode" title="Double-click highlights a full hyphenated token"> Double-click hyphenated tokens</label>
+            <label><input type="checkbox" id="svgPanMode"> Drag SVGs to pan</label>
+            <button type="button" id="import-files">Insert files...</button>
+            <button type="button" id="export-copy">Export HTML copy...</button>
+            <label><input type="checkbox" id="copy-on-export"> Copy HTML on export</label>
           </div>
         </details>
         <button type="button" data-command="bold" id="boldButton" title="Boldface the selection">B</button>
@@ -559,8 +596,8 @@ class SpectralWebEditorProvider {
         <button type="button" id="clear-highlights" title="Clear temporary highlighting">Clear Highlights</button>
         <button type="button" id="iconize-images" title="Replace selected images with reveal buttons">Iconize Images</button>
         <button type="button" id="scale-images" title="Scale selected or nearest image by percent">Scale Images</button>
-        <button type="button" id="insert-media-file" title="Embed an audio or video file">+ Media</button>
-        <button type="button" id="insert-svg-file" title="Insert an inline SVG file">+ SVG</button>
+        <button type="button" id="insert-media-file" title="Embed an image, audio, or video file">+ Media</button>
+        <button type="button" id="insert-svg-file" title="Insert an editable inline SVG file">+ SVG</button>
         <input type="color" id="editorBgColor" title="Editor Background Color" value="#ffffff">
         <button type="button" id="set-default-font" title="Set default font and size">DF</button>
         <button type="button" id="copy-editor" title="Copy editor content to clipboard">Copy</button>
@@ -639,6 +676,9 @@ class SpectralWebEditorProvider {
     </div>
     <div id="editor" class="editor" contenteditable="true" spellcheck="false" aria-label="Spectral Web editor"></div>
   </main>
+  <script nonce="${nonce}" src="${mediaScript('imageAnnotation.js')}"></script>
+  <script nonce="${nonce}" src="${mediaScript('latex.js')}"></script>
+  <script nonce="${nonce}" src="${mediaScript('markdown.js')}"></script>
   <script nonce="${nonce}" src="${scriptUri}"></script>
   ${pluginScriptTags}
 </body>
@@ -832,7 +872,7 @@ document.addEventListener('DOMContentLoaded', function() {
   document.querySelectorAll('#editor .note-button').forEach(function(btn) {
     btn.addEventListener('click', noteButtonClickHandler);
   });
-  document.querySelectorAll('#editor a[data-select-id]').forEach(function(anchor) {
+  document.querySelectorAll('#editor a[data-select-id], #editor area[data-select-id]').forEach(function(anchor) {
     anchor.addEventListener('click', function(event) {
       event.preventDefault();
       selectText(anchor.getAttribute('data-select-id'));
@@ -891,4 +931,4 @@ function getNonce() {
     return text;
 }
 
-module.exports = { activate, deactivate };
+module.exports = { activate, deactivate, SpectralWebEditorProvider };

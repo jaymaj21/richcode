@@ -18,10 +18,18 @@
     let lastTargetId = null;
     let findReplaceDialog = null;
     let cursorInsertMode = false;
+    let doubleClickWordBridge = null;
+    let uuidPickMode = false;
+    let uuidPickClipboardText = "";
+    let uuidPickClipboardWriteChain = Promise.resolve();
     let cursors = [];
     let savedEditorRangeForAbbrev = null;
     let lineNumbersShown = false;
     let toolbarsVisible = false;
+    let fixedSwatch = null;
+    const resultsByColor = new Map();
+    const highlightEmphasis = {};
+    let highlightForeground = null;
     let undoStack = [];
     let redoStack = [];
     let imageViewerPopup = null;
@@ -37,6 +45,8 @@
     let recordingStatus = null;
     let recordingStopButton = null;
     let mediaFileInput = null;
+    let importInput = null;
+    let svgPicker = null;
     let svgFileInput = null;
     let jsCommandPopup = null;
     let jsCommandInput = null;
@@ -67,17 +77,38 @@
         button.addEventListener('click', () => {
             editor.focus();
             document.execCommand(button.dataset.command, false, null);
+            const emphasis = { bold: ['fontWeight', 'bold'], italic: ['fontStyle', 'italic'], underline: ['textDecoration', 'underline'] }[button.dataset.command];
+            if (emphasis) highlightEmphasis[emphasis[0]] = document.queryCommandState(button.dataset.command) ? emphasis[1] : '';
             scheduleSend();
         });
     });
 
     document.querySelectorAll('[data-highlight]').forEach(button => {
-        button.addEventListener('click', () => {
-            editor.focus();
-            if (!highlightSelectionIfNeeded(button.dataset.highlight, button.dataset.colid)) {
-                document.execCommand('hiliteColor', false, button.dataset.highlight);
+        button.setAttribute('aria-pressed', 'false');
+        button.title += ' (Ctrl+click to change color)';
+        button.addEventListener('mousedown', event => event.preventDefault());
+        button.addEventListener('click', event => {
+            if (event.ctrlKey || event.metaKey) {
+                const picker = document.createElement('input');
+                picker.type = 'color';
+                picker.hidden = true;
+                picker.value = button.dataset.highlight;
+                picker.oninput = () => {
+                    button.dataset.highlight = picker.value;
+                    button.style.backgroundColor = picker.value;
+                    document.getElementById('searchBox' + button.dataset.colid).style.backgroundColor = picker.value;
+                };
+                picker.onchange = picker.oncancel = () => picker.remove();
+                document.body.appendChild(picker);
+                picker.click();
+            } else if (highlightSelectionIfNeeded(button.dataset.highlight, button.dataset.colid)) {
+                scheduleSend();
+            } else {
+                fixedSwatch?.setAttribute('aria-pressed', 'false');
+                fixedSwatch = fixedSwatch === button ? null : button;
+                fixedSwatch?.setAttribute('aria-pressed', 'true');
+                editor.classList.toggle('brush-active', Boolean(fixedSwatch));
             }
-            scheduleSend();
         });
     });
 
@@ -85,6 +116,7 @@
         button.addEventListener('click', () => {
             editor.focus();
             removeInlineStyle(button.dataset.removeStyle);
+            highlightEmphasis[button.dataset.removeStyle] = button.dataset.removeStyle === 'textDecoration' ? 'none' : 'normal';
             scheduleSend();
         });
     });
@@ -140,6 +172,7 @@
 
     document.getElementById('colorChooser').addEventListener('input', event => {
         editor.focus();
+        highlightForeground = event.target.value;
         document.execCommand('foreColor', false, event.target.value);
         scheduleSend();
     });
@@ -203,12 +236,12 @@
         showImageScalingPopup();
     });
 
-    document.getElementById('insert-media-file').addEventListener('click', () => {
-        insertMediaFileAtSavedRange();
-    });
-
     document.getElementById('insert-svg-file').addEventListener('click', () => {
         insertSvg();
+    });
+
+    document.getElementById('insert-media-file').addEventListener('click', () => {
+        insertMediaFileAtSavedRange();
     });
 
     document.getElementById('copy-editor').addEventListener('click', async () => {
@@ -304,7 +337,8 @@
     });
 
     document.getElementById('clear-cursors').addEventListener('click', () => {
-        clearAllCursors();
+        if (getNonCollapsedEditorSelectionRange()) removeCursorsInSelection();
+        else clearAllCursors();
     });
 
     document.getElementById('enumerate-cursors').addEventListener('click', () => {
@@ -347,14 +381,20 @@
         insertDownloadLinkAtSavedRange();
     });
 
+    editor.addEventListener('click', handleUuidPickClick, true);
     editor.addEventListener('input', scheduleSend);
     editor.addEventListener('copy', handleEditorCopy);
     editor.addEventListener('paste', handleEditorPaste);
+    document.getElementById('import-files').addEventListener('click', importFiles);
+    document.getElementById('export-copy').addEventListener('click', exportHtmlCopy);
     editor.addEventListener('keyup', saveEditorRange);
     editor.addEventListener('keydown', saveEditorRange);
     editor.addEventListener('click', saveEditorRange);
     editor.addEventListener('click', insertCursorOnMouseDown);
     editor.addEventListener('mouseup', saveEditorRange);
+    editor.addEventListener('mouseup', () => {
+        if (fixedSwatch && highlightSelectionIfNeeded(fixedSwatch.dataset.highlight, fixedSwatch.dataset.colid)) scheduleSend();
+    });
     editor.addEventListener('focus', saveEditorRange);
     editor.addEventListener('dblclick', handleEditorDoubleClick);
 
@@ -362,6 +402,16 @@
         if (event.key === 'Escape' && diffNotesPickState) {
             event.preventDefault();
             cancelDiffNotesMode('diffnotes: note selection cancelled.');
+        } else if (event.key === 'F8' || (uuidPickMode && event.key === 'Escape')) {
+            event.preventDefault();
+            if (uuidPickMode) cancelUuidPickMode();
+            else startUuidPickMode();
+        } else if (event.key === 'F9') {
+            event.preventDefault();
+            editNearestImageAnnotation();
+        } else if (event.ctrlKey && !event.altKey && event.key.toLowerCase() === 'h') {
+            event.preventDefault();
+            showHelpPopup();
         } else if (event.key === 'F6') {
             event.preventDefault();
             copySelectionOuterHtmlToClipboard();
@@ -412,6 +462,9 @@
         } else if (event.ctrlKey && event.altKey && event.key.toLowerCase() === 'l') {
             event.preventDefault();
             startVideoRecording();
+        } else if (event.ctrlKey && event.altKey && event.key === 's') {
+            event.preventDefault();
+            exportHtmlCopy();
         } else if (event.ctrlKey && event.altKey && event.key === 'S') {
             event.preventDefault();
             saveSnapshot();
@@ -512,6 +565,10 @@
     function scheduleSend() {
         window.clearTimeout(sendTimer);
         sendTimer = window.setTimeout(sendChangeNow, 300);
+    }
+
+    function darken(enabled = true) {
+        document.documentElement.classList.toggle('spectral-dark', Boolean(enabled));
     }
 
     function toggleTools() {
@@ -646,6 +703,12 @@
         return '';
     }
 
+    function placeCursorAtEnd() {
+        editor.focus();
+        window.getSelection().collapse(editor, editor.childNodes.length);
+        saveEditorRange();
+    }
+
     function scrollToBottom() {
         return scrollEditorToEdge('bottom');
     }
@@ -674,6 +737,16 @@
             wc: () => wordCountSelection(),
             clear: () => clearAllHighlight(),
             clearhl: () => clearAllHighlight(),
+            title: () => transformSelectedText('title'),
+            save: saveSnapshot,
+            undo: undoSnapshot,
+            redo: redoSnapshot,
+            help: showHelpPopup,
+            keeplines: keepCursorLines,
+            dellines: deleteCursorLines,
+            keeplinesWithHighlights: keepHighlightLines,
+            dellinesWithHighlights: deleteHighlightLines,
+            instrclean: cleanInstrumentation,
             mdrender: () => renderMarkdown(),
             tomd: () => copyMarkdownToClipboard(),
             reflow: () => showReflowPopup(),
@@ -705,6 +778,10 @@
         if (pluginCommands.has(normalizedCommand)) {
             return runPluginCommand(normalizedCommand);
         }
+        // The evaluator also accepts compound expressions, e.g. save(); uc().
+        const { uc, lc, tc, title, wc, camel, snake, kebab, save, undo, redo, help,
+            keeplines, dellines, keeplinesWithHighlights, dellinesWithHighlights,
+            instrclean, mdrender, tomd, clearhl } = aliases;
 
         let toEval = command;
         if (!/[()=]/.test(toEval)) {
@@ -1347,6 +1424,167 @@
         scheduleSend();
     }
 
+    function isUuidTokenChar(ch) {
+        return /^[A-Za-z0-9._:-]$/.test(ch);
+    }
+
+    function isSvgTextElement(el) {
+        return el && el.namespaceURI === 'http://www.w3.org/2000/svg' && /^(text|tspan|textPath)$/i.test(el.tagName || '');
+    }
+
+    function closestUuidTextScope(node) {
+        const el = node && node.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+        if (!el) return null;
+        const svgText = el.closest && el.closest('text');
+        if (svgText && svgText.namespaceURI === 'http://www.w3.org/2000/svg') return svgText;
+        return el.closest && el.closest('div,p,li,tr,td,th,pre,section,article,blockquote,h1,h2,h3,h4,h5,h6,#editor');
+    }
+
+    function fragmentHasUuidBoundary(fragment) {
+        const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, null, false);
+        let n;
+        while ((n = walker.nextNode())) {
+            if (n.nodeType === Node.TEXT_NODE) {
+                if ((n.textContent || '').length > 0 && !/^[A-Za-z0-9._:-]*$/.test(n.textContent)) {
+                    return true;
+                }
+            } else if (n.nodeType === Node.ELEMENT_NODE) {
+                const tag = (n.tagName || '').toLowerCase();
+                if (/^(br|div|p|li|tr|td|th|pre|section|article|blockquote|h[1-6])$/.test(tag)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    function canCrossUuidTextBoundary(fromNode, toNode, direction) {
+        if (!fromNode || !toNode) return false;
+
+        const fromScope = closestUuidTextScope(fromNode);
+        const toScope = closestUuidTextScope(toNode);
+        if (fromScope !== toScope) return false;
+
+        const range = document.createRange();
+        try {
+            if (direction === 'forward') {
+                range.setStart(fromNode, fromNode.textContent.length);
+                range.setEnd(toNode, 0);
+            } else {
+                range.setStart(toNode, toNode.textContent.length);
+                range.setEnd(fromNode, 0);
+            }
+        } catch (_) {
+            return false;
+        }
+
+        return !fragmentHasUuidBoundary(range.cloneContents());
+    }
+    function getUuidTokenAtRange(range) {
+        const editor = document.getElementById('editor');
+        if (!range || !editor || !editor.contains(range.startContainer)) return '';
+
+        let node = range.startContainer;
+        let offset = range.startOffset;
+
+        if (node.nodeType !== Node.TEXT_NODE) {
+            node = getNextTextNode(node);
+            offset = 0;
+        }
+        if (!node || node.nodeType !== Node.TEXT_NODE) return '';
+
+        const text = node.textContent || '';
+        if (offset > 0 && (offset >= text.length || !isUuidTokenChar(text[offset])) && isUuidTokenChar(text[offset - 1])) {
+            offset--;
+        }
+
+        const forwardParts = [];
+        let forwardNode = node;
+        let forwardOffset = offset;
+        while (forwardNode) {
+            const s = forwardNode.textContent || '';
+            let i = forwardOffset;
+            while (i < s.length && isUuidTokenChar(s[i])) i++;
+            forwardParts.push(s.slice(forwardOffset, i));
+            if (i < s.length) break;
+            const nextNode = getNextTextNode(forwardNode);
+            if (!canCrossUuidTextBoundary(forwardNode, nextNode, 'forward')) break;
+            forwardNode = nextNode;
+            forwardOffset = 0;
+        }
+
+        const backwardParts = [];
+        let backwardNode = node;
+        let backwardOffset = offset;
+        while (backwardNode) {
+            const s = backwardNode.textContent || '';
+            let i = Math.min(backwardOffset, s.length);
+            while (i > 0 && isUuidTokenChar(s[i - 1])) i--;
+            backwardParts.push(s.slice(i, backwardOffset));
+            if (i > 0) break;
+            const prevNode = getPreviousTextNode(backwardNode);
+            if (!canCrossUuidTextBoundary(backwardNode, prevNode, 'backward')) break;
+            backwardNode = prevNode;
+            backwardOffset = backwardNode ? backwardNode.textContent.length : 0;
+        }
+
+        return backwardParts.reverse().join('') + forwardParts.join('');
+    }
+
+    function cancelUuidPickMode(message = 'UUID picker cancelled.') {
+        uuidPickMode = false;
+        uuidPickClipboardText = '';
+        editor.style.cursor = cursorInsertMode ? 'crosshair' : '';
+        setStatus(message);
+    }
+
+    function startUuidPickMode() {
+        svgPicker?.abort();
+        pendingImageMap?.abort();
+        if (diffNotesPickState) {
+            cancelDiffNotesMode('diffnotes: note selection cancelled.');
+        }
+        uuidPickMode = true;
+        uuidPickClipboardText = '';
+        editor.style.cursor = 'copy';
+        setStatus('Token picker: click tokens to append them to the clipboard; press F8 again when finished.');
+    }
+
+    async function handleUuidPickClick(event) {
+        if (!uuidPickMode) return;
+
+        const editor = document.getElementById('editor');
+        if (!editor || !editor.contains(event.target)) {
+            setStatus('Token picker is still active. Click a token in the editor, or press F8 when finished.');
+            return;
+        }
+
+        event.preventDefault();
+        event.stopPropagation();
+
+        const range = rangeFromPoint(event.clientX, event.clientY);
+        const token = getUuidTokenAtRange(range);
+
+        if (!token) {
+            setStatus('No token found there. Token picker is still active; press F8 when finished.');
+            return;
+        }
+
+        uuidPickClipboardText = uuidPickClipboardText
+            ? `${uuidPickClipboardText} ${token}`
+            : token;
+        const clipboardText = uuidPickClipboardText;
+        uuidPickClipboardWriteChain = uuidPickClipboardWriteChain
+            .catch(() => {})
+            .then(() => navigator.clipboard.writeText(clipboardText));
+        try {
+            await uuidPickClipboardWriteChain;
+            if (uuidPickMode) setStatus('Clipboard: ' + clipboardText + ' — click another token or press F8.');
+        } catch (err) {
+            if (uuidPickMode) setStatus('Failed to copy accumulated tokens: ' + err + ' Press F8 to finish.');
+        }
+    }
+
     function rangeFromPoint(x, y) {
         if (document.caretRangeFromPoint) {
             return document.caretRangeFromPoint(x, y);
@@ -1534,6 +1772,29 @@
         return Array.from(new Set(offsets)).sort((a, b) => a - b);
     }
 
+    function removeCursorsInSelection() {
+        const selection = getNonCollapsedEditorSelectionRange();
+        if (!selection) return 0;
+        const removed = cursors.filter(cursor => selection.intersectsNode(cursor.span));
+        const targets = new Set(removed);
+        cursors = cursors.filter(cursor => !targets.has(cursor));
+        removed.forEach(cursor => cursor.span.remove());
+        setStatus('Removed ' + removed.length + ' selected cursors.');
+        return removed.length;
+    }
+
+    function insertGeneratedTextAtCursors(generatorFn) {
+        if (typeof generatorFn !== 'function') throw new TypeError('Expected a text generator.');
+        const edits = cursors.slice().sort((a, b) =>
+            b.range.compareBoundaryPoints(Range.START_TO_START, a.range)
+        ).map(cursor => ({ cursor, text: String(generatorFn()) }));
+        for (const { cursor, text } of edits) {
+            cursor.span.before(document.createTextNode(text));
+        }
+        scheduleSend();
+        return edits.length;
+    }
+
     function clearAllCursors(report = true) {
         cursors.forEach(cursor => {
             if (cursor.span && cursor.span.parentNode) {
@@ -1655,6 +1916,24 @@
     }
 
     function handleEditorPaste(event) {
+        const svgFile = Array.from(event.clipboardData?.files || []).find(file => file.type === 'image/svg+xml');
+        if (svgFile && !cursors.length) {
+            const range = getEditorSelectionRange()?.cloneRange();
+            if (!range) return;
+            event.preventDefault();
+            const reader = new FileReader();
+            reader.onload = () => {
+                if (!editor.contains(range.commonAncestorContainer)) return;
+                const img = document.createElement('img');
+                img.src = reader.result;
+                img.alt = svgFile.name || 'SVG image';
+                insertNodeAtRange(img, range);
+                scheduleSend();
+            };
+            reader.onerror = () => setStatus('Could not paste SVG image.');
+            reader.readAsDataURL(svgFile);
+            return;
+        }
         if (!cursors.length) {
             window.setTimeout(scheduleSend, 0);
             return;
@@ -1693,6 +1972,227 @@
 
         setStatus('Clipboard is empty.');
     }
+
+    function exportHtmlCopy() {
+        vscode.postMessage({ type: 'exportCopy', format: 'html', plainText: getPlainText(), editorHtml: getEditorHtmlForSave(),
+            copyToClipboard: document.getElementById('copy-on-export').checked });
+    }
+
+    function getEditorHTML() {
+        const html = getEditorHtmlForSave();
+        showTextPopup(html);
+        return html;
+    }
+
+    function setEditorHTML(value) {
+        if (value === undefined) {
+            showTextPopup(setEditorHTML, 'Replace editor HTML:', getEditorHtmlForSave());
+            return;
+        }
+        saveSnapshot();
+        clearAllCursors(false);
+        editor.innerHTML = String(value);
+        hydrateEditorControls(editor);
+        hydrateEmbeddedVideoSources(editor);
+        savedEditorRange = null;
+        scheduleSend();
+    }
+
+    function importFiles() {
+        if (!importInput) {
+            importInput = document.createElement('input');
+            importInput.type = 'file';
+            importInput.multiple = true;
+            importInput.hidden = true;
+            document.body.appendChild(importInput);
+        }
+        const range = getEditorSelectionRange()?.cloneRange() || rangeFromIndex('end');
+        importInput.onchange = async () => {
+            const files = Array.from(importInput.files);
+            importInput.value = '';
+            if (!files.length) return;
+            try {
+                const fragment = document.createDocumentFragment();
+                for (const file of files) {
+                    const contents = await file.text();
+                    if (fragment.hasChildNodes()) fragment.append(document.createElement('br'));
+                    if (/\.svg$/i.test(file.name)) {
+                        fragment.append(parseSvgText(contents));
+                        continue;
+                    }
+                    const doc = /\.html?$/i.test(file.name) ? new DOMParser().parseFromString(contents, 'text/html') : null;
+                    const layer = doc?.getElementById('editor');
+                    if (!layer) {
+                        fragment.append(document.createTextNode(contents.replace(/\r\n?/g, '\n')));
+                        continue;
+                    }
+                    // Import content, not the standalone application's scripts or global styles.
+                    inlineImportedPresentation(doc, layer);
+                    hydrateEditorControls(layer);
+                    layer.querySelectorAll('script,style,link,meta,base,iframe,object,embed,form,template,foreignObject').forEach(n => n.remove());
+                    for (const el of layer.querySelectorAll('*')) {
+                        for (const attr of Array.from(el.attributes)) {
+                            if (/^on/i.test(attr.name) || /^(?:javascript|vbscript):/i.test(attr.value.replace(/\s/g, ''))) el.removeAttribute(attr.name);
+                        }
+                    }
+                    while (layer.firstChild) fragment.append(layer.firstChild);
+                }
+                if (!editor.contains(range.commonAncestorContainer)) throw Error('Insertion point changed.');
+                if (!fragment.lastChild) return;
+                saveSnapshot();
+                const last = fragment.lastChild;
+                range.deleteContents();
+                range.insertNode(fragment);
+                range.setStartAfter(last);
+                range.collapse(true);
+                editor.focus();
+                const sel = getSelection();
+                sel.removeAllRanges();
+                sel.addRange(range);
+                savedEditorRange = range.cloneRange();
+                hydrateEditorControls(editor);
+                hydrateEmbeddedVideoSources(editor);
+                scheduleSend();
+                setStatus('Inserted ' + files.length + ' file(s).');
+            } catch (error) {
+                setStatus('Import failed: ' + error.message);
+            }
+        };
+        importInput.click();
+    }
+
+    function inlineImportedPresentation(doc, layer) {
+        // Materialize only portable presentation. Do not install application CSS or
+        // allow imported positioning and selectors to affect the VS Code shell.
+        const allowed = ['color', 'background-color', 'font-family', 'font-size', 'font-weight',
+            'font-style', 'text-decoration', 'white-space', 'text-align', 'vertical-align'];
+        const explicit = new WeakMap();
+        for (const style of doc.querySelectorAll('style')) {
+            const sheet = new CSSStyleSheet();
+            sheet.replaceSync(style.textContent);
+            for (const rule of sheet.cssRules) {
+                if (!(rule instanceof CSSStyleRule)) continue;
+                let matches;
+                try { matches = layer.querySelectorAll(rule.selectorText); } catch { continue; }
+                for (const el of matches) {
+                    if (!el.style) continue;
+                    if (!explicit.has(el)) explicit.set(el, new Set(Array.from(el.style)));
+                    for (const prop of allowed) {
+                        const value = rule.style.getPropertyValue(prop);
+                        if (value && !explicit.get(el).has(prop)) el.style.setProperty(prop, value);
+                    }
+                }
+            }
+        }
+    }
+
+    async function svg2clipboard() {
+        const { markup, count } = buildEditorSvgMarkup();
+        if (!count) throw Error('No inline SVG to copy.');
+        await navigator.clipboard.writeText(markup);
+        return count;
+    }
+
+    function savesvg() {
+        const { markup, count } = buildEditorSvgMarkup();
+        if (!count) throw Error('No inline SVG to export.');
+        vscode.postMessage({ type: 'exportCopy', format: 'svg', markup });
+        return count;
+    }
+
+    function pickSvg(prompt, action) {
+        svgPicker?.abort();
+        pendingImageMap?.abort();
+        if (uuidPickMode) cancelUuidPickMode();
+        if (!editor.querySelector('svg')) throw Error('Insert an inline SVG first.');
+        const session = new AbortController();
+        svgPicker = session;
+        const previous = editor.style.cursor;
+        editor.style.cursor = 'crosshair';
+        session.signal.addEventListener('abort', () => {
+            svgPicker = null;
+            editor.style.cursor = previous;
+        }, { once: true });
+        window.addEventListener('keydown', event => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            session.abort();
+            setStatus('SVG edit cancelled.');
+        }, { capture: true, signal: session.signal });
+        editor.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            const svg = event.target.closest('svg');
+            if (!svg) return;
+            if (action(svg, event)) {
+                session.abort();
+                scheduleSend();
+            }
+        }, { capture: true, signal: session.signal });
+        return prompt + ' (Escape cancels).';
+    }
+
+    function svgtext(value = 'text') {
+        return pickSvg('Click where the label should start', (svg, event) => {
+            const parent = svg.querySelector(':scope > g[data-spectral-svg-transform-root]') || svg;
+            const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(parent.getScreenCTM().inverse());
+            if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return false;
+            const label = document.createElementNS(svg.namespaceURI, 'text');
+            label.textContent = String(value);
+            label.setAttribute('x', p.x);
+            label.setAttribute('y', p.y);
+            label.setAttribute('dominant-baseline', 'middle');
+            label.setAttribute('fill', document.getElementById('colorChooser').value);
+            const font = document.getElementById('fontChooser').value;
+            if (font !== 'No Selection') label.setAttribute('font-family', font);
+            label.setAttribute('font-size', ({ 1: 10, 3: 16, 5: 24, 7: 32 })[document.getElementById('sizeChooser').value] || 16);
+            Object.assign(label.style, highlightEmphasis);
+            saveSnapshot();
+            parent.append(label);
+            setStatus('SVG label inserted.');
+            return true;
+        });
+    }
+
+    function add_svg_text() { return svgtext(); }
+    function delete_svg_text() {
+        return pickSvg('Click the SVG label to delete', (svg, event) => {
+            const label = event.target.closest('text');
+            if (!label || !svg.contains(label)) return false;
+            saveSnapshot();
+            label.remove();
+            setStatus('SVG label deleted.');
+            return true;
+        });
+    }
+
+    function pickGraphicsToDelete(included) {
+        let first;
+        return pickSvg('Click the first corner of the deletion rectangle', (svg, event) => {
+            if (!first) {
+                first = { svg, x: event.clientX, y: event.clientY };
+                setStatus('Click the opposite corner on the same SVG. Escape cancels.');
+                return false;
+            }
+            if (first.svg !== svg) return false;
+            const [left, right] = [first.x, event.clientX].sort((a,b) => a-b);
+            const [top, bottom] = [first.y, event.clientY].sort((a,b) => a-b);
+            const shapes = [...svg.querySelectorAll('path,rect,circle,ellipse,line,polyline,polygon,text,image,use,foreignObject')].filter(el => {
+                if (el.closest('svg') !== svg || el.closest('defs,clipPath,mask,marker,pattern,symbol')) return false;
+                const r = el.getBoundingClientRect();
+                if (!r.width && !r.height) return false;
+                return included ? r.left >= left && r.top >= top && r.right <= right && r.bottom <= bottom
+                    : r.left <= right && r.top <= bottom && r.right >= left && r.bottom >= top;
+            });
+            if (shapes.length) saveSnapshot();
+            shapes.forEach(el => el.remove());
+            setStatus('Deleted ' + shapes.length + ' SVG element(s).');
+            return true;
+        });
+    }
+    function delgraphics() { return pickGraphicsToDelete(false); }
+    function delgraphics_included() { return pickGraphicsToDelete(true); }
 
     function handleEditorCopy(event) {
         const selection = window.getSelection();
@@ -2264,6 +2764,10 @@
         return { pattern, delta };
     }
 
+    function incrint(pattern, delta = 1) {
+        return incrementIntegers(pattern, delta);
+    }
+
     function incrementIntegers(pattern, delta) {
         let regex;
         try {
@@ -2274,7 +2778,7 @@
         }
 
         const selection = window.getSelection();
-        const range = selection && selection.rangeCount ? selection.getRangeAt(0) : savedEditorRange;
+        const range = getCurrentEditorSelectionRange();
         if (range && !range.collapsed && editor.contains(range.commonAncestorContainer)) {
             incrementIntegersInRange(range, regex, delta);
             setStatus(`Incremented integers in selected matches by ${delta}.`);
@@ -2376,7 +2880,7 @@
         }
         mediaFileInput = document.createElement('input');
         mediaFileInput.type = 'file';
-        mediaFileInput.accept = 'audio/*,video/*';
+        mediaFileInput.accept = 'image/*,audio/*,video/*';
         mediaFileInput.style.display = 'none';
         mediaFileInput.addEventListener('change', event => {
             const file = event.target.files && event.target.files[0];
@@ -2388,6 +2892,15 @@
                 const dataURL = reader.result || '';
                 const isVideo = /^video\//i.test(file.type) || String(dataURL).startsWith('data:video/');
                 const isAudio = /^audio\//i.test(file.type) || String(dataURL).startsWith('data:audio/');
+                if (/^image\//i.test(file.type) || String(dataURL).startsWith('data:image/')) {
+                    const image = document.createElement('img');
+                    image.src = dataURL;
+                    image.alt = file.name;
+                    insertNodeAtSelection(image);
+                    setStatus('Inserted image file: ' + file.name);
+                    return;
+                }
+
                 if (!isVideo && !isAudio) {
                     setStatus(`Unsupported media file: ${file.name}`);
                     return;
@@ -2415,8 +2928,30 @@
         document.body.appendChild(mediaFileInput);
     }
 
-    function insertSvg() {
+    async function insertSvg(filename) {
         saveEditorRange();
+        if (filename !== undefined) {
+            if (typeof filename !== 'string' || !filename.trim()) {
+                throw new Error('insertSvg requires a non-empty SVG file path.');
+            }
+
+            const range = getInsertionRange() || document.createRange();
+            if (!editor.contains(range.commonAncestorContainer)) {
+                range.selectNodeContents(editor);
+                range.collapse(false);
+            }
+            const svg = parseSvgText(await readSvgFileFromHost(filename));
+            if (!editor.contains(range.commonAncestorContainer)) {
+                throw new Error('The SVG insertion position is no longer in the editor.');
+            }
+            insertNodeAtRange(svg, range);
+            hydrateEditorControls(editor);
+            scheduleSend();
+            const message = 'Inserted inline SVG: ' + filename;
+            setStatus(message);
+            return message;
+        }
+
         ensureSvgFileInput();
         svgFileInput.click();
         return 'Select an SVG file to insert.';
@@ -2673,6 +3208,304 @@
         return svg;
     }
 
+      function buildEditorSvgMarkup() {
+        const svgs = Array.from(editor.querySelectorAll('svg')).filter(svg => !svg.parentElement.closest('svg'));
+        if (!svgs.length) return { markup: '', count: 0 };
+
+        const parseLen = (v) => {
+          if (v == null) return null;
+          const n = parseFloat(String(v));
+          return Number.isFinite(n) ? n : null;
+        };
+
+        const cloneAndTrimSvg = (svg) => {
+          const clone = svg.cloneNode(true);
+          clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+          const isRenderable = (el) => {
+            if (!(el instanceof SVGGraphicsElement)) return false;
+            const tag = (el.tagName || '').toLowerCase();
+            if (tag === 'svg' || tag === 'defs' || tag === 'clippath' || tag === 'mask' || tag === 'marker' || tag === 'pattern') return false;
+            return true;
+          };
+
+          // Compute bounds from rendered client rects, then map back to SVG user units.
+          // This is more robust for nested transforms/groups (e.g., Graphviz output).
+          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+          let found = false;
+          const elements = svg.querySelectorAll('*');
+          const screenCTM = svg.getScreenCTM();
+          const inv = screenCTM ? screenCTM.inverse() : null;
+          const toSvgPoint = (cx, cy) => {
+            const p = svg.createSVGPoint();
+            p.x = cx;
+            p.y = cy;
+            return p.matrixTransform(inv);
+          };
+
+          if (inv) {
+            elements.forEach(el => {
+              if (!isRenderable(el)) return;
+
+              const r = el.getBoundingClientRect();
+              if (!r || (!r.width && !r.height)) return;
+
+              const p1 = toSvgPoint(r.left, r.top);
+              const p2 = toSvgPoint(r.right, r.top);
+              const p3 = toSvgPoint(r.left, r.bottom);
+              const p4 = toSvgPoint(r.right, r.bottom);
+              const xs = [p1.x, p2.x, p3.x, p4.x];
+              const ys = [p1.y, p2.y, p3.y, p4.y];
+
+              found = true;
+              minX = Math.min(minX, ...xs);
+              minY = Math.min(minY, ...ys);
+              maxX = Math.max(maxX, ...xs);
+              maxY = Math.max(maxY, ...ys);
+            });
+          }
+
+          let w = null;
+          let h = null;
+          if (found && isFinite(minX) && isFinite(minY) && isFinite(maxX) && isFinite(maxY) && maxX > minX && maxY > minY) {
+            const pad = 2;
+            const x = minX - pad;
+            const y = minY - pad;
+            w = (maxX - minX) + pad * 2;
+            h = (maxY - minY) + pad * 2;
+            clone.setAttribute('viewBox', `${x} ${y} ${w} ${h}`);
+            clone.setAttribute('width', String(Math.ceil(w)));
+            clone.setAttribute('height', String(Math.ceil(h)));
+          } else {
+            w = parseLen(clone.getAttribute('width'));
+            h = parseLen(clone.getAttribute('height'));
+            if ((w == null || h == null) && clone.hasAttribute('viewBox')) {
+              const vb = clone.getAttribute('viewBox').trim().split(/\s+|,/).map(Number);
+              if (vb.length === 4) {
+                w = w ?? vb[2];
+                h = h ?? vb[3];
+              }
+            }
+          }
+
+          return { clone, width: w, height: h, found };
+        };
+
+        let markup = '';
+        if (svgs.length === 1) {
+          const { clone } = cloneAndTrimSvg(svgs[0]);
+          markup = clone.outerHTML;
+        } else {
+          const combined = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          combined.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+
+          let yOffset = 0;
+          let maxW = 0;
+          const gap = 0;
+
+          svgs.forEach(svg => {
+            const { clone, width, height } = cloneAndTrimSvg(svg);
+            const w = Number.isFinite(width) ? width : parseLen(svg.getAttribute('width')) || 0;
+            const h = Number.isFinite(height) ? height : parseLen(svg.getAttribute('height')) || 0;
+
+            clone.setAttribute('x', '0');
+            clone.setAttribute('y', String(yOffset));
+            if (w) clone.setAttribute('width', String(Math.ceil(w)));
+            if (h) clone.setAttribute('height', String(Math.ceil(h)));
+
+            combined.appendChild(clone);
+            maxW = Math.max(maxW, w || 0);
+            yOffset += (h || 0) + gap;
+          });
+
+          combined.setAttribute('width', String(Math.ceil(maxW)));
+          combined.setAttribute('height', String(Math.ceil(Math.max(0, yOffset - gap))));
+          combined.setAttribute('viewBox', `0 0 ${Math.ceil(maxW)} ${Math.ceil(Math.max(0, yOffset - gap))}`);
+          markup = combined.outerHTML;
+        }
+
+        markup = markup
+          .replace(/\u00A0/g, ' ')
+          .replace(/&nbsp;/g, ' ');
+
+        return { markup, count: svgs.length };
+      }
+
+    function svgNumber(value) {
+      const n = parseFloat(String(value));
+      return Number.isFinite(n) ? n : null;
+    }
+
+    function svgFormatNumber(value) {
+      if (!Number.isFinite(value)) return '0';
+      return String(Math.round(value * 1000) / 1000);
+    }
+
+    function svgMatrixToAttribute(matrix) {
+      return `matrix(${[
+        matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f
+      ].map(svgFormatNumber).join(' ')})`;
+    }
+
+    function ensureSvgViewBox(svg) {
+      if (svg.hasAttribute('viewBox')) return;
+
+      const width = svgNumber(svg.getAttribute('width'));
+      const height = svgNumber(svg.getAttribute('height'));
+      if (width != null && height != null && width > 0 && height > 0) {
+        svg.setAttribute('viewBox', `0 0 ${svgFormatNumber(width)} ${svgFormatNumber(height)}`);
+        return;
+      }
+
+      try {
+        const bbox = svg.getBBox();
+        if (bbox && bbox.width > 0 && bbox.height > 0) {
+          svg.setAttribute('viewBox', `${svgFormatNumber(bbox.x)} ${svgFormatNumber(bbox.y)} ${svgFormatNumber(bbox.width)} ${svgFormatNumber(bbox.height)}`);
+        }
+      } catch (_) {
+        // Some SVGs have no measurable graphics yet; later commands will report the failure.
+      }
+    }
+
+    function ensureSvgTransformRoot(svg) {
+      let group = Array.from(svg.children).find(child =>
+        child.namespaceURI === 'http://www.w3.org/2000/svg' &&
+        child.tagName.toLowerCase() === 'g' &&
+        child.getAttribute('data-spectral-svg-transform-root') === 'true'
+      );
+      if (group) return group;
+
+      group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      group.setAttribute('data-spectral-svg-transform-root', 'true');
+
+      const retainedRootTags = new Set(['defs', 'style', 'title', 'desc', 'metadata']);
+      const movable = Array.from(svg.childNodes).filter(node => {
+        if (node.nodeType !== Node.ELEMENT_NODE) return node.textContent && node.textContent.trim();
+        return !retainedRootTags.has(node.tagName.toLowerCase());
+      });
+
+      movable.forEach(node => group.appendChild(node));
+      svg.appendChild(group);
+      return group;
+    }
+
+    function svgCurrentMatrix(svg, group) {
+      const base = svg.createSVGMatrix();
+      const consolidated = group.transform && group.transform.baseVal
+        ? group.transform.baseVal.consolidate()
+        : null;
+      return consolidated ? consolidated.matrix : base;
+    }
+
+    function svgTransformedBounds(svg, bbox, matrix) {
+      const corners = [
+        [bbox.x, bbox.y],
+        [bbox.x + bbox.width, bbox.y],
+        [bbox.x, bbox.y + bbox.height],
+        [bbox.x + bbox.width, bbox.y + bbox.height]
+      ].map(([x, y]) => {
+        const point = svg.createSVGPoint();
+        point.x = x;
+        point.y = y;
+        return point.matrixTransform(matrix);
+      });
+
+      const xs = corners.map(point => point.x);
+      const ys = corners.map(point => point.y);
+      return {
+        minX: Math.min(...xs),
+        minY: Math.min(...ys),
+        maxX: Math.max(...xs),
+        maxY: Math.max(...ys)
+      };
+    }
+
+    function setSvgBoundsToFit(svg, bounds) {
+      const pad = 2;
+      const x = bounds.minX - pad;
+      const y = bounds.minY - pad;
+      const width = (bounds.maxX - bounds.minX) + pad * 2;
+      const height = (bounds.maxY - bounds.minY) + pad * 2;
+      if (!(width > 0 && height > 0)) return;
+
+      svg.setAttribute('viewBox', `${svgFormatNumber(x)} ${svgFormatNumber(y)} ${svgFormatNumber(width)} ${svgFormatNumber(height)}`);
+      svg.setAttribute('width', String(Math.ceil(width)));
+      svg.setAttribute('height', String(Math.ceil(height)));
+    }
+
+    function transformInlineSvgs(transformFactory, statusVerb) {
+      const svgs = Array.from(document.querySelectorAll('#editor svg'))
+        .filter(svg => !(svg.parentElement && svg.parentElement.closest('svg')));
+      if (!svgs.length) {
+        setStatus(`No inline SVG found to ${statusVerb}.`);
+        return 0;
+      }
+
+      let transformed = 0;
+      svgs.forEach(svg => {
+        try {
+          const bounds = svg.getBBox();
+          if (!(bounds.width > 0 && bounds.height > 0)) return;
+          if (!transformed) saveSnapshot();
+          ensureSvgViewBox(svg);
+          const group = ensureSvgTransformRoot(svg);
+          const bbox = group.getBBox();
+          if (!bbox || bbox.width <= 0 || bbox.height <= 0) return;
+
+          const currentMatrix = svgCurrentMatrix(svg, group);
+          const currentBounds = svgTransformedBounds(svg, bbox, currentMatrix);
+          const cx = (currentBounds.minX + currentBounds.maxX) / 2;
+          const cy = (currentBounds.minY + currentBounds.maxY) / 2;
+          const additionalMatrix = transformFactory(svg, cx, cy);
+          const newMatrix = additionalMatrix.multiply(currentMatrix);
+          const newBounds = svgTransformedBounds(svg, bbox, newMatrix);
+
+          group.setAttribute('transform', svgMatrixToAttribute(newMatrix));
+          setSvgBoundsToFit(svg, newBounds);
+          transformed++;
+        } catch (err) {
+          console.warn('SVG transform failed:', err, svg);
+        }
+      });
+
+      if (transformed) scheduleSend();
+      setStatus(transformed
+        ? `${transformed} SVG(s) ${statusVerb}.`
+        : `No measurable inline SVG graphics found to ${statusVerb}.`);
+      return transformed;
+    }
+
+    function svgrotate(angleDegrees) {
+      const angle = Number(angleDegrees);
+      if (!Number.isFinite(angle)) {
+        setStatus('svgrotate(angle): angle must be a number of degrees.');
+        return 0;
+      }
+
+      return transformInlineSvgs((svg, cx, cy) =>
+        svg.createSVGMatrix()
+          .translate(cx, cy)
+          .rotate(-angle)
+          .translate(-cx, -cy),
+        `rotated counterclockwise by ${angle} degree(s)`
+      );
+    }
+
+    function svgscale(factor) {
+      const scale = Number(factor);
+      if (!(Number.isFinite(scale) && scale > 0)) {
+        setStatus('svgscale(factor): factor must be a positive number.');
+        return 0;
+      }
+
+      return transformInlineSvgs((svg, cx, cy) =>
+        svg.createSVGMatrix()
+          .translate(cx, cy)
+          .scale(scale)
+          .translate(-cx, -cy),
+        `scaled by ${scale}`
+      );
+    }
+
     function getSvgAtOrNearestCaret() {
         const range = getEditorSelectionRange();
         if (!range) {
@@ -2792,20 +3625,11 @@
     }
 
     function nearestImageToSavedRange() {
-        if (!savedEditorRange || !editor.contains(savedEditorRange.commonAncestorContainer)) {
-            return null;
-        }
-        const reference = savedEditorRange.startContainer;
-        let nearest = null;
-        let bestDistance = Number.POSITIVE_INFINITY;
-        editor.querySelectorAll('img').forEach(img => {
-            const distance = Math.abs(img.compareDocumentPosition(reference));
-            if (distance < bestDistance) {
-                nearest = img;
-                bestDistance = distance;
-            }
-        });
-        return nearest;
+        return SpectralImageAnnotation.nearest(savedEditorRange);
+    }
+
+    function editNearestImageAnnotation() {
+        return SpectralImageAnnotation.open(nearestImageToSavedRange(), setStatus);
     }
 
     function scaleImageElement(img, scale) {
@@ -2817,6 +3641,7 @@
         }
         img.removeAttribute('height');
         img.style.height = 'auto';
+        syncImageMapFor(img);
     }
 
     function makeImageButtonFromImg(imgEl) {
@@ -2876,8 +3701,22 @@
                 title: 'Core',
                 commands: [
                     ['cmdhelp()', 'Show this command reference.'],
+                    ['importFiles() / exportHtmlCopy()', 'Insert chosen files at the saved selection, or export a separate HTML copy.'],
+                    ['svgrotate(90) / svgscale(2)', 'Rotate counterclockwise or scale all inline diagrams. Undo restores the snapshot.'],
+                    ['svg2clipboard() / savesvg()', 'Copy SVG markup or choose a file for export. Multiple diagrams are stacked.'],
+                    ['svgtext("label") / delete_svg_text()', 'Click an inline SVG to place or remove a text label.'],
+                    ['delgraphics() / delgraphics_included()', 'Pick two corners to delete overlapping or fully enclosed SVG graphics. Escape cancels.'],
+                    ['F8 / F9', 'Collect clicked tokens on the clipboard / annotate the nearest image. Escape cancels picking.'],
+                    ['wordbridge(" -.")', 'Customize double-click token connectors. Choose a preset under Options to reset.'],
+                    ['diffhl("sline", 1, 2)', 'Compare highlighter groups by line, word or character. Prefix the mode with s to sort.'],
+                    ['darken() / darken(false)', 'Enable or disable the dark view.'],
+                    ['tolatex()', 'Copy the editor as LaTeX.'],
+                    ['slideTemplate(3, { replace: false })', 'Append three linked slide headings. The default replaces the editor.'],
+                    ['instrjava(1000)', 'Snapshot the document and replace it with instrumented plain Java source.'],
+                    ['link("target-id")', 'Link selected text or pick two corners on one image.'],
                     ['hideCmd()', 'Hide the bottom JS command bar.'],
                     ['scrollToTop()', 'Scroll the editor view to the top of the content.'],
+                    ['placeCursorAtEnd()', 'Move the insertion caret to the end of the editor.'],
                     ['scrollToBottom()', 'Scroll the editor view to the bottom of the content.'],
                     ['Spectral.commandNames()', 'List plugin commands registered with Spectral.registerCommand().'],
                     ['yy, yy(10)', 'Yank/copy the current line or next N lines. Older form 10y also works.'],
@@ -2946,6 +3785,7 @@
                 title: 'SVG And Graphics',
                 commands: [
                     ['insertSvg()', 'Open an SVG file and insert it inline at the current editor caret.'],
+                    ['insertSvg("diagram.svg")', 'Read an SVG file and insert it inline at the current editor caret.'],
                     ['insertSvgCode("2.3", svgText)', 'Insert inline SVG markup at an explicit index.'],
                     ['insertSvgFile("2.3", "diagram.svg")', 'Read an SVG file through the extension host and insert it at an explicit index.'],
                     ['moveSvg("2.3")', 'Move the SVG containing or nearest the caret to line 2, character offset 3.'],
@@ -3114,6 +3954,8 @@
 
     function renderMarkdown() {
         const markdown = getPlainTextForIndexing();
+        saveSnapshot();
+        clearAllCursors(false);
         editor.innerHTML = markdownToHtml(markdown);
         hydrateEditorControls(editor);
         hydrateEmbeddedVideoSources(editor);
@@ -3134,6 +3976,22 @@
         } catch (error) {
             setStatus(`Markdown copy failed: ${error.message}`);
         }
+    }
+
+    function exportEditorToLatex() {
+        const root = editor.cloneNode(true);
+        cleanExportRoot(root);
+        return spectralLatex(root);
+    }
+
+    async function tolatex() {
+        await navigator.clipboard.writeText(exportEditorToLatex());
+    }
+
+    function exportEditorToMarkdown() {
+        const root = editor.cloneNode(true);
+        cleanExportRoot(root);
+        return normalizeMarkdown(childrenToMarkdown(root, { inPre: false }));
     }
 
     function exportSelectionOrEditorToMarkdown() {
@@ -3180,6 +4038,11 @@
         }
 
         const tag = node.tagName.toUpperCase();
+        if (tag === 'MATH') {
+            const tex = node.querySelector('annotation[encoding="application/x-tex" i]')?.textContent;
+            if (tex) return node.getAttribute('display') === 'block' || node.closest('.katex-display, mjx-container[display="true"]')
+                ? block('$$\n' + tex + '\n$$') : '$' + tex + '$';
+        }
         if (tag === 'SCRIPT' || tag === 'STYLE') {
             return '';
         }
@@ -3252,22 +4115,43 @@
         return childrenToMarkdown(node, context);
     }
 
-    function listToMarkdown(list, ordered) {
-        const items = Array.from(list.children || []).filter(child => child.tagName && child.tagName.toUpperCase() === 'LI');
-        return block(items.map((item, index) => {
-            const marker = ordered ? `${index + 1}.` : '-';
-            return `${marker} ${childrenToMarkdown(item, { inPre: false }).trim()}`;
-        }).join('\n'));
+    function listToMarkdown(listEl, ordered, depth = 0) {
+      const indent = '  '.repeat(depth);
+      const items = Array.from(listEl.querySelectorAll(':scope > li'));
+      let out = '';
+      items.forEach((li, idx) => {
+        const bullet = ordered ? `${idx + 1}. ` : '- ';
+        let inline = '';
+        const nestedLists = [];
+        li.childNodes.forEach(child => {
+          if (child.nodeType === Node.ELEMENT_NODE) {
+            const tag = child.tagName.toLowerCase();
+            if (tag === 'ul' || tag === 'ol') {
+              nestedLists.push(child);
+              return;
+            }
+          }
+          inline += nodeToMarkdown(child, { depth });
+        });
+        const line = (inline || '').trim();
+        out += indent + bullet + line + '\n';
+        nestedLists.forEach(nested => {
+          out += listToMarkdown(nested, nested.tagName.toLowerCase() === 'ol', depth + 1);
+        });
+      });
+      return out + (depth === 0 ? '\n' : '');
     }
 
     function tableToMarkdown(table) {
-        const rows = Array.from(table.querySelectorAll('tr')).map(row =>
+        const rows = Array.from(table.rows).map(row =>
             Array.from(row.children).filter(cell => ['TD', 'TH'].includes(cell.tagName.toUpperCase()))
                 .map(cell => tableCellMarkdown(cell))
         ).filter(row => row.length);
         if (!rows.length) {
             return '';
         }
+        const width = Math.max(...rows.map(row => row.length));
+        rows.forEach(row => { while (row.length < width) row.push(''); });
         const header = rows[0];
         const separator = header.map(() => '---');
         const body = rows.slice(1);
@@ -3280,7 +4164,7 @@
 
     function fencedCode(code) {
         const text = String(code || '').replace(/\r\n|\r/g, '\n');
-        const fence = text.includes('```') ? '~~~' : '```';
+        const fence = '`'.repeat(Math.max(3, ...(text.match(/`+/g) || []).map(run => run.length + 1)));
         return `${fence}\n${text}\n${fence}\n\n`;
     }
 
@@ -3304,131 +4188,11 @@
         const value = String(text || '');
         const longestRun = (value.match(/`+/g) || ['']).reduce((longest, run) => Math.max(longest, run.length), 0);
         const fence = '`'.repeat(longestRun + 1);
-        return `${fence}${value}${fence}`;
+        const pad = value.startsWith('`') || value.endsWith('`') ? ' ' : '';
+        return fence + pad + value + pad + fence;
     }
 
-    function markdownToHtml(markdown) {
-        const codeBlocks = [];
-        const lines = String(markdown || '').replace(/\r\n|\r/g, '\n').split('\n');
-        const protectedLines = [];
-        for (let index = 0; index < lines.length; index += 1) {
-            const open = lines[index].match(/^\s*([`~]{3,})\s*([^\s`~]+)?\s*$/);
-            if (!open) {
-                protectedLines.push(lines[index]);
-                continue;
-            }
-            const fenceChar = open[1][0];
-            const fenceLen = open[1].length;
-            const lang = (open[2] || '').trim().split(/\s+/)[0] || '';
-            const buffer = [];
-            index += 1;
-            const closeRe = new RegExp(`^\\s*${escapeRegex(fenceChar)}{${fenceLen},}\\s*$`);
-            while (index < lines.length && !closeRe.test(lines[index])) {
-                buffer.push(lines[index]);
-                index += 1;
-            }
-            const id = codeBlocks.push({ lang, code: buffer.join('\n') }) - 1;
-            protectedLines.push(`@@CODEBLOCK${id}@@`);
-        }
-
-        const rendered = renderMarkdownBlocks(protectedLines.join('\n'));
-        return rendered.replace(/@@CODEBLOCK(\d+)@@/g, (_match, id) => {
-            const block = codeBlocks[Number(id)] || { lang: '', code: '' };
-            return `<pre><code${block.lang ? ` class="language-${escapeHtml(block.lang)}"` : ''}>${escapeHtml(block.code)}</code></pre>`;
-        });
-    }
-
-    function renderMarkdownBlocks(text) {
-        const lines = String(text || '').split('\n');
-        const out = [];
-        let paragraph = [];
-        let listType = null;
-
-        function flushParagraph() {
-            if (paragraph.length) {
-                out.push(`<p>${inlineMarkdown(paragraph.join(' ').trim())}</p>`);
-                paragraph = [];
-            }
-        }
-
-        function closeList() {
-            if (listType) {
-                out.push(`</${listType}>`);
-                listType = null;
-            }
-        }
-
-        lines.forEach(line => {
-            const trimmed = line.trim();
-            if (!trimmed) {
-                flushParagraph();
-                closeList();
-                return;
-            }
-            if (/^@@CODEBLOCK\d+@@$/.test(trimmed)) {
-                flushParagraph();
-                closeList();
-                out.push(trimmed);
-                return;
-            }
-            const heading = trimmed.match(/^(#{1,6})\s+(.+)$/);
-            if (heading) {
-                flushParagraph();
-                closeList();
-                const level = heading[1].length;
-                out.push(`<h${level}>${inlineMarkdown(heading[2])}</h${level}>`);
-                return;
-            }
-            if (/^([-*_]){3,}$/.test(trimmed)) {
-                flushParagraph();
-                closeList();
-                out.push('<hr/>');
-                return;
-            }
-            if (trimmed.startsWith('>')) {
-                flushParagraph();
-                closeList();
-                out.push(`<blockquote>${inlineMarkdown(trimmed.replace(/^>\s?/, ''))}</blockquote>`);
-                return;
-            }
-            const unordered = line.match(/^\s*[-*+]\s+(.+)$/);
-            const ordered = line.match(/^\s*\d+\.\s+(.+)$/);
-            if (unordered || ordered) {
-                flushParagraph();
-                const nextType = unordered ? 'ul' : 'ol';
-                if (listType !== nextType) {
-                    closeList();
-                    listType = nextType;
-                    out.push(`<${listType}>`);
-                }
-                out.push(`<li>${inlineMarkdown((unordered || ordered)[1])}</li>`);
-                return;
-            }
-            paragraph.push(line);
-        });
-
-        flushParagraph();
-        closeList();
-        return out.join('\n');
-    }
-
-    function inlineMarkdown(text) {
-        const spans = [];
-        let escaped = escapeHtml(text);
-        escaped = escaped.replace(/`([^`]+)`/g, (_match, code) => {
-            const id = spans.push(`<code>${code}</code>`) - 1;
-            return `@@SPAN${id}@@`;
-        });
-        escaped = escaped.replace(/!\[([^\]]*)\]\((\S+?)(?:\s+&quot;(.*?)&quot;)?\)/g, (_match, alt, src, title) =>
-            `<img src="${src}" alt="${alt}"${title ? ` title="${title}"` : ''}/>`);
-        escaped = escaped.replace(/\[([^\]]+)\]\((\S+?)(?:\s+&quot;(.*?)&quot;)?\)/g, (_match, label, href, title) =>
-            `<a href="${href}"${title ? ` title="${title}"` : ''} target="_blank" rel="noopener noreferrer">${label}</a>`);
-        escaped = escaped.replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>');
-        escaped = escaped.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-        escaped = escaped.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-        escaped = escaped.replace(/~~([^~]+)~~/g, '<del>$1</del>');
-        return escaped.replace(/@@SPAN(\d+)@@/g, (_match, id) => spans[Number(id)] || '');
-    }
+    const markdownToHtml = spectralMarkdownToHtml;
 
     function speakSelection() {
         const text = getSelectedTextInsideEditor().trim();
@@ -3683,6 +4447,11 @@
         const selection = window.getSelection();
         if (selection && selection.rangeCount && !selection.isCollapsed) {
             input.value = selection.toString();
+        } else if (resultsByColor.has(String(key))) {
+            const { source, matches } = resultsByColor.get(String(key));
+            prepareSearchResults(source, key, matches);
+            showSearchResults(matches);
+            return;
         }
         input.focus();
         setStatus(`Search box ${key} focused${input.value ? ' with selected text' : ''}.`);
@@ -3710,7 +4479,7 @@
 
     function reflowSelection(maxColumn) {
         const selection = window.getSelection();
-        const range = selection && selection.rangeCount ? selection.getRangeAt(0) : savedEditorRange;
+        const range = getCurrentEditorSelectionRange();
         if (!range || !editor.contains(range.commonAncestorContainer)) {
             setStatus('No editor selection available for reflow.');
             return;
@@ -3929,9 +4698,35 @@
 
     function rangeForLineBlockFromCaret(count) {
         const selection = window.getSelection();
-        const sourceRange = selection && selection.rangeCount ? selection.getRangeAt(0) : savedEditorRange;
+        const sourceRange = getEditorSelectionRange();
         if (!sourceRange || !sourceRange.collapsed || !editor.contains(sourceRange.commonAncestorContainer)) {
             return null;
+        }
+        if (document.getElementById('wrapToggle').checked && typeof selection.modify === 'function') {
+            const saved = selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+            try {
+                selection.removeAllRanges();
+                selection.addRange(sourceRange.cloneRange());
+                selection.modify('move', 'backward', 'lineboundary');
+                for (let i = 0; i < count; i++) {
+                    selection.modify('extend', 'forward', 'lineboundary');
+                    if (!editor.contains(selection.focusNode)) break;
+                    const end = selection.getRangeAt(0).cloneRange();
+                    // At a hard break, include the separator as in the explicit-line workflow.
+                    const ending = getPlainTextForIndexing()[plainOffsetForRangeStart(end) + extractTextWithLineBreaks(end.cloneContents()).length];
+                    if (i + 1 < count || ending === '\n') selection.modify('extend', 'forward', 'character');
+                }
+                const visual = selection.rangeCount && selection.getRangeAt(0).cloneRange();
+                if (visual && !visual.collapsed && editor.contains(visual.commonAncestorContainer)) {
+                    if (visual.endContainer.nodeType === Node.TEXT_NODE && visual.endOffset === visual.endContainer.length) {
+                        extendRangeEndToTrailingLineControls(visual, visual.endContainer, editor);
+                    }
+                    return visual;
+                }
+            } finally {
+                selection.removeAllRanges();
+                if (saved) selection.addRange(saved);
+            }
         }
         const block = computeLineBlockRange(getPlainTextForIndexing(), plainOffsetForRangeStart(sourceRange), count);
         const start = getTextPositionForPlainOffset(block.start);
@@ -4942,21 +5737,39 @@
             return;
         }
 
-        save();
+        saveSnapshot();
+        // Split inline wrappers at each boundary so the selected fragment owns
+        // its formatting, including when both endpoints lie in one text node.
+        const start = document.createComment('format-start');
+        const end = document.createComment('format-end');
+        const tail = range.cloneRange();
+        tail.collapse(false);
+        tail.insertNode(end);
+        range.collapse(true);
+        range.insertNode(start);
+        for (const marker of [end, start]) {
+            let parent = marker.parentElement;
+            while (parent !== editor && parent?.matches('span,font,b,strong,i,em,u,s,strike,mark,small,big,sub,sup')
+                && !parent.hasAttribute('id') && clearFormattingElementLooksPresentational(parent)) {
+                const after = parent.cloneNode(false);
+                while (marker.nextSibling) after.appendChild(marker.nextSibling);
+                parent.after(marker);
+                if (after.hasChildNodes()) marker.after(after);
+                if (!parent.hasChildNodes()) parent.remove();
+                parent = marker.parentElement;
+            }
+        }
+        range.setStartAfter(start);
+        range.setEndBefore(end);
         const fragment = range.extractContents();
         clearFormattingInFragment(fragment);
-
-        const startMarker = document.createTextNode('');
-        const endMarker = document.createTextNode('');
-        fragment.insertBefore(startMarker, fragment.firstChild);
-        fragment.appendChild(endMarker);
         range.insertNode(fragment);
 
         const restored = document.createRange();
-        restored.setStartAfter(startMarker);
-        restored.setEndBefore(endMarker);
-        startMarker.remove();
-        endMarker.remove();
+        restored.setStartAfter(start);
+        restored.setEndBefore(end);
+        start.remove();
+        end.remove();
 
         const selection = window.getSelection();
         selection.removeAllRanges();
@@ -5527,133 +6340,515 @@
     }
 
     function normalizedDiffOptions(opts = {}) {
-        if (typeof opts === 'string') {
-            return { granularity: opts };
-        }
-        return opts && typeof opts === 'object' ? opts : {};
+        return {
+            normalizeEol: opts.normalizeEol !== false,
+            normalizeUnicode: opts.normalizeUnicode !== false,
+            normalizeNbsp: opts.normalizeNbsp !== false,
+            stripBom: opts.stripBom !== false,
+            ignoreTrailingWhitespace: opts.ignoreTrailingWhitespace !== false,
+            ignoreAllWhitespace: opts.ignoreAllWhitespace === true
+        };
     }
 
     function normalizeDiffTextInput(text, opts = {}) {
-        let value = String(text || '')
-            .replace(/\r\n|\r/g, '\n')
-            .replace(/^\uFEFF/, '')
-            .replace(/\u00A0/g, ' ')
-            .normalize('NFC');
-        if (opts.ignoreTrailingWhitespace !== false) {
-            value = value.split('\n').map(line => line.replace(/[ \t]+$/g, '')).join('\n');
+        const nopts = normalizedDiffOptions(opts);
+        let out = String(text ?? '');
+
+        if (nopts.stripBom) {
+            out = out.replace(/^\uFEFF/, '');
         }
-        return value;
+        if (nopts.normalizeEol) {
+            out = out.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+        }
+        if (nopts.normalizeNbsp) {
+            out = out.replace(/\u00A0/g, ' ');
+        }
+        if (nopts.normalizeUnicode && typeof out.normalize === 'function') {
+            try {
+                out = out.normalize('NFC');
+            } catch (_) {
+                // Keep the original text if the browser cannot normalize it.
+            }
+        }
+
+        return out;
+    }
+
+    function diffTokenCompareKey(text, granularity, opts = {}) {
+        const nopts = normalizedDiffOptions(opts);
+        let key = String(text ?? '');
+        const mode = String(granularity || 'line').toLowerCase();
+
+        if (nopts.ignoreTrailingWhitespace && mode.startsWith('line')) {
+            key = key.replace(/[ \t]+(?=\n?$)/, '');
+        }
+        if (nopts.ignoreAllWhitespace) {
+            key = key.replace(/\s+/g, '');
+        }
+
+        return key;
     }
 
     function tokeniseDiffText(text, granularity, opts = {}) {
-        const normalized = normalizeDiffTextInput(text, opts);
-        if (granularity === 'char') {
-            return Array.from(normalized).map(value => ({ text: value, key: value }));
+        text = normalizeDiffTextInput(text, opts);
+        const mode = String(granularity || 'line').toLowerCase();
+        let parts;
+        if (mode.startsWith('char')) {
+            parts = Array.from(text);
+        } else if (mode.startsWith('word')) {
+            parts = text.match(/\S+|\s+/g) || [];
+        } else {
+            parts = text.match(/[^\n]*\n|[^\n]+/g) || [];
         }
-        if (granularity === 'word') {
-            return (normalized.match(/\s+|[^\s]+/g) || []).map(value => ({ text: value, key: value }));
-        }
-        return normalized.split('\n').map((line, index, lines) => ({
-            text: index < lines.length - 1 ? `${line}\n` : line,
-            key: line
+
+        return parts.map(part => ({
+            text: part,
+            key: diffTokenCompareKey(part, granularity, opts)
         }));
     }
 
     function lcsDiffTokens(aTokens, bTokens) {
-        const n = aTokens.length;
-        const m = bTokens.length;
-        const dp = Array.from({ length: n + 1 }, () => Array(m + 1).fill(0));
-        for (let i = n - 1; i >= 0; i -= 1) {
-            for (let j = m - 1; j >= 0; j -= 1) {
-                dp[i][j] = aTokens[i].key === bTokens[j].key
-                    ? dp[i + 1][j + 1] + 1
-                    : Math.max(dp[i + 1][j], dp[i][j + 1]);
+        const aLen = aTokens.length;
+        const bLen = bTokens.length;
+        const cells = (aLen + 1) * (bLen + 1);
+        if (cells > 4000000) {
+            throw new Error('diff is too large for this in-browser comparison; try line granularity or smaller notes');
+        }
+
+        const dp = Array.from({ length: aLen + 1 }, () => new Uint32Array(bLen + 1));
+        for (let i = aLen - 1; i >= 0; i--) {
+            for (let j = bLen - 1; j >= 0; j--) {
+                dp[i][j] = aTokens[i].key === bTokens[j].key ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
             }
         }
-        const segments = [];
-        const push = (type, token) => {
-            const last = segments[segments.length - 1];
-            if (last && last.type === type) {
-                last.text += token.text;
-            } else {
-                segments.push({ type, text: token.text });
-            }
-        };
+
+        const out = [];
         let i = 0;
         let j = 0;
-        while (i < n && j < m) {
+        while (i < aLen && j < bLen) {
             if (aTokens[i].key === bTokens[j].key) {
-                push('same', aTokens[i]);
-                i += 1;
-                j += 1;
+                out.push({ type: 'same', text: aTokens[i++].text });
+                j++;
             } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-                push('del', aTokens[i]);
-                i += 1;
+                out.push({ type: 'delete', text: aTokens[i++].text });
             } else {
-                push('add', bTokens[j]);
-                j += 1;
+                out.push({ type: 'insert', text: bTokens[j++].text });
             }
         }
-        while (i < n) push('del', aTokens[i++]);
-        while (j < m) push('add', bTokens[j++]);
-        return segments;
+        while (i < aLen) out.push({ type: 'delete', text: aTokens[i++].text });
+        while (j < bLen) out.push({ type: 'insert', text: bTokens[j++].text });
+
+        return coalesceDiffSegments(out);
+    }
+
+    function diffTokensWithTrimmedCommonEdges(aTokens, bTokens) {
+        let prefix = 0;
+        const maxPrefix = Math.min(aTokens.length, bTokens.length);
+        while (prefix < maxPrefix && aTokens[prefix].key === bTokens[prefix].key) {
+            prefix++;
+        }
+
+        let suffix = 0;
+        const maxSuffix = Math.min(aTokens.length - prefix, bTokens.length - prefix);
+        while (
+            suffix < maxSuffix &&
+            aTokens[aTokens.length - 1 - suffix].key === bTokens[bTokens.length - 1 - suffix].key
+        ) {
+            suffix++;
+        }
+
+        const out = [];
+        if (prefix > 0) {
+            out.push({ type: 'same', text: aTokens.slice(0, prefix).map(t => t.text).join('') });
+        }
+
+        const aMiddle = aTokens.slice(prefix, aTokens.length - suffix);
+        const bMiddle = bTokens.slice(prefix, bTokens.length - suffix);
+        if (aMiddle.length || bMiddle.length) {
+            out.push(...lcsDiffTokens(aMiddle, bMiddle));
+        }
+
+        if (suffix > 0) {
+            out.push({ type: 'same', text: aTokens.slice(aTokens.length - suffix).map(t => t.text).join('') });
+        }
+
+        return coalesceDiffSegments(out);
+    }
+
+    function charDiffChangedLineRun(run, opts = {}) {
+        const left = run.filter(seg => seg.type === 'delete').map(seg => seg.text).join('');
+        const right = run.filter(seg => seg.type === 'insert').map(seg => seg.text).join('');
+
+        if (!left || !right) return run;
+
+        return diffTokensWithTrimmedCommonEdges(
+            tokeniseDiffText(left, 'char', opts),
+            tokeniseDiffText(right, 'char', opts)
+        );
+    }
+
+    function tokenDiffChangedLineRun(run, granularity, opts = {}) {
+        const left = run.filter(seg => seg.type === 'delete').map(seg => seg.text).join('');
+        const right = run.filter(seg => seg.type === 'insert').map(seg => seg.text).join('');
+
+        if (!left || !right) return run;
+
+        return diffTokensWithTrimmedCommonEdges(
+            tokeniseDiffText(left, granularity, opts),
+            tokeniseDiffText(right, granularity, opts)
+        );
+    }
+
+    function tokenDiffAnchoredByLines(left, right, granularity, opts = {}) {
+        const anchorOpts = { ...opts, ignoreTrailingWhitespace: false };
+        const lineSegments = lcsDiffTokens(
+            tokeniseDiffText(left, 'line', anchorOpts),
+            tokeniseDiffText(right, 'line', anchorOpts)
+        );
+
+        const out = [];
+        let changedRun = [];
+        const flushChangedRun = () => {
+            if (!changedRun.length) return;
+            out.push(...tokenDiffChangedLineRun(changedRun, granularity, opts));
+            changedRun = [];
+        };
+
+        lineSegments.forEach(seg => {
+            if (seg.type === 'same') {
+                flushChangedRun();
+                out.push(seg);
+            } else {
+                changedRun.push(seg);
+            }
+        });
+        flushChangedRun();
+
+        return coalesceDiffSegments(out);
+    }
+
+    function charDiffAnchoredByLines(left, right, opts = {}) {
+        const anchorOpts = { ...opts, ignoreTrailingWhitespace: false };
+        const lineSegments = lcsDiffTokens(
+            tokeniseDiffText(left, 'line', anchorOpts),
+            tokeniseDiffText(right, 'line', anchorOpts)
+        );
+
+        const out = [];
+        let changedRun = [];
+        const flushChangedRun = () => {
+            if (!changedRun.length) return;
+            out.push(...charDiffChangedLineRun(changedRun, opts));
+            changedRun = [];
+        };
+
+        lineSegments.forEach(seg => {
+            if (seg.type === 'same') {
+                flushChangedRun();
+                out.push(seg);
+            } else {
+                changedRun.push(seg);
+            }
+        });
+        flushChangedRun();
+
+        return coalesceDiffSegments(out);
+    }
+
+    function resolveDiffGranularity(granularity) {
+        const mode = String(granularity || 'line').toLowerCase();
+        if (['sline', 'sword', 'schar'].includes(mode)) return mode;
+        if (mode.startsWith('char')) return 'char';
+        if (mode.startsWith('word')) return 'word';
+        return 'line';
+    }
+
+    function diffSortedTokens(left, right, mode, opts) {
+        const granularity = mode.slice(1);
+        const compareKeys = (first, second) => first.key < second.key ? -1 : first.key > second.key ? 1 : 0;
+        const sortedTokens = text => {
+            let tokens = tokeniseDiffText(text, granularity, opts);
+            if (granularity === 'line') {
+                tokens = tokens.map(token => ({
+                    text: token.text.endsWith('\n') ? token.text : token.text + '\n',
+                    key: token.key.replace(/\n$/, '')
+                }));
+            } else if (granularity === 'word') {
+                tokens = tokens.filter(token => /\S/.test(token.text));
+            }
+            return tokens.sort(compareKeys);
+        };
+
+        const leftTokens = sortedTokens(left);
+        const rightTokens = sortedTokens(right);
+        const segments = [];
+        const appendToken = (type, token) => {
+            if (granularity === 'word' && segments.length) {
+                segments.push({ type: 'same', text: ' ' });
+            }
+            segments.push({ type, text: token.text });
+        };
+        let leftIndex = 0;
+        let rightIndex = 0;
+        while (leftIndex < leftTokens.length && rightIndex < rightTokens.length) {
+            const order = compareKeys(leftTokens[leftIndex], rightTokens[rightIndex]);
+            if (order === 0) {
+                appendToken('same', leftTokens[leftIndex++]);
+                rightIndex++;
+            } else if (order < 0) {
+                appendToken('delete', leftTokens[leftIndex++]);
+            } else {
+                appendToken('insert', rightTokens[rightIndex++]);
+            }
+        }
+        while (leftIndex < leftTokens.length) appendToken('delete', leftTokens[leftIndex++]);
+        while (rightIndex < rightTokens.length) appendToken('insert', rightTokens[rightIndex++]);
+        return coalesceDiffSegments(segments);
+    }
+
+    function diffTextSegmentsForGranularity(left, right, granularity, opts = {}) {
+        const mode = resolveDiffGranularity(granularity);
+        if (mode.startsWith('s')) {
+            return diffSortedTokens(left, right, mode, opts);
+        }
+        if (mode === 'char') {
+            return charDiffAnchoredByLines(left, right, opts);
+        }
+        if (mode === 'word') {
+            return tokenDiffAnchoredByLines(left, right, 'word', opts);
+        }
+        return lcsDiffTokens(tokeniseDiffText(left, granularity, opts), tokeniseDiffText(right, granularity, opts));
+    }
+
+    function coalesceDiffSegments(segments) {
+        const merged = [];
+        segments.forEach(seg => {
+            const last = merged[merged.length - 1];
+            if (last && last.type === seg.type) {
+                last.text += seg.text;
+            } else {
+                merged.push({ type: seg.type, text: seg.text });
+            }
+        });
+        return merged;
     }
 
     function normaliseDiffContextValue(value) {
-        const parsed = Number.parseInt(value, 10);
-        return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+        const n = Number(value);
+        if (!Number.isFinite(n)) return 0;
+        return Math.max(0, Math.floor(n));
     }
 
     function setDiffContext(contextBefore, contextAfter = contextBefore) {
+        if (contextBefore == null || contextBefore === '') {
+            return clearDiffContext();
+        }
+
         diffContext = {
             before: normaliseDiffContextValue(contextBefore),
             after: normaliseDiffContextValue(contextAfter)
         };
-        setStatus(`Diff context set to ${diffContext.before} before / ${diffContext.after} after.`);
+        setStatus(`diffnotes: context set to ${diffContext.before} before, ${diffContext.after} after.`);
+        refreshDiffNotesPopup();
         return diffContext;
     }
 
     function clearDiffContext() {
         diffContext = null;
-        setStatus('Diff context cleared.');
+        setStatus('diffnotes: context cleared.');
+        refreshDiffNotesPopup();
+        return null;
     }
 
-    function splitDiffSegmentsToLines(segments) {
-        const lines = [];
+    function getDiffContextFromOptions(opts = {}) {
+        if (opts.context === false) {
+            return null;
+        }
+        if (opts.context == null && opts.contextBefore == null && opts.contextAfter == null) {
+            return diffContext;
+        }
+        if (Array.isArray(opts.context)) {
+            return {
+                before: normaliseDiffContextValue(opts.context[0]),
+                after: normaliseDiffContextValue(opts.context.length > 1 ? opts.context[1] : opts.context[0])
+            };
+        }
+        if (opts.context && typeof opts.context === 'object') {
+            const before = opts.context.before ?? opts.context.after ?? 0;
+            const after = opts.context.after ?? before;
+            return {
+                before: normaliseDiffContextValue(before),
+                after: normaliseDiffContextValue(after)
+            };
+        }
+        if (typeof opts.context === 'number' || typeof opts.context === 'string') {
+            return {
+                before: normaliseDiffContextValue(opts.context),
+                after: normaliseDiffContextValue(opts.context)
+            };
+        }
+        if (opts.contextBefore != null || opts.contextAfter != null) {
+            const before = opts.contextBefore ?? opts.contextAfter ?? 0;
+            const after = opts.contextAfter ?? before;
+            return {
+                before: normaliseDiffContextValue(before),
+                after: normaliseDiffContextValue(after)
+            };
+        }
+        return diffContext;
+    }
+
+    function splitDiffSegmentIntoLines(seg) {
+        const pieces = String(seg.text ?? '').match(/[^\n]*\n|[^\n]+/g);
+        if (!pieces) return [];
+        return pieces.map(text => ({ type: seg.type, text }));
+    }
+
+    function coalesceRenderableDiffSegments(segments) {
+        const merged = [];
         segments.forEach(seg => {
-            String(seg.text).split(/(\n)/).forEach(part => {
-                if (part === '') return;
-                if (!lines.length || lines[lines.length - 1].done) {
-                    lines.push({ type: seg.type, text: '', changed: seg.type !== 'same', done: false });
-                }
-                lines[lines.length - 1].text += part;
-                lines[lines.length - 1].changed = lines[lines.length - 1].changed || seg.type !== 'same';
-                if (part === '\n') lines[lines.length - 1].done = true;
-            });
+            const last = merged[merged.length - 1];
+            if (last && last.type === seg.type && seg.type !== 'break') {
+                last.text += seg.text;
+            } else {
+                merged.push({ type: seg.type, text: seg.text });
+            }
         });
-        return lines;
+        return merged;
     }
 
     function applyLineDiffContext(segments, context) {
         if (!context) return segments;
-        const lines = splitDiffSegmentsToLines(segments);
-        const keep = new Set();
-        lines.forEach((line, index) => {
-            if (!line.changed) return;
-            for (let i = Math.max(0, index - context.before); i <= Math.min(lines.length - 1, index + context.after); i += 1) {
-                keep.add(i);
+
+        const before = normaliseDiffContextValue(context.before);
+        const after = normaliseDiffContextValue(context.after);
+        const lines = segments.flatMap(splitDiffSegmentIntoLines);
+        const changedIndexes = [];
+
+        lines.forEach((line, idx) => {
+            if (line.type !== 'same') changedIndexes.push(idx);
+        });
+        if (!changedIndexes.length || !lines.length) return segments;
+
+        const include = new Array(lines.length).fill(false);
+        changedIndexes.forEach(idx => {
+            const start = Math.max(0, idx - before);
+            const end = Math.min(lines.length - 1, idx + after);
+            for (let i = start; i <= end; i++) {
+                include[i] = true;
             }
         });
-        const out = [];
-        let lastKept = -2;
-        Array.from(keep).sort((a, b) => a - b).forEach(index => {
-            if (lastKept >= 0 && index > lastKept + 1) {
-                out.push({ type: 'break', text: '---------- context break ----------\n' });
+
+        const contextual = [];
+        let lastIncluded = -1;
+        lines.forEach((line, idx) => {
+            if (!include[idx]) return;
+            if (lastIncluded !== -1 && idx > lastIncluded + 1) {
+                contextual.push({ type: 'break', text: '---------- context break ----------\n' });
             }
-            out.push({ type: lines[index].type, text: lines[index].text });
-            lastKept = index;
+            contextual.push(line);
+            lastIncluded = idx;
         });
-        return out.length ? out : segments;
+
+        return coalesceRenderableDiffSegments(contextual);
+    }
+
+    function diffhlTextWithNewlines(el) {
+        let result = '';
+
+        function walk(node) {
+            if (node.nodeType === Node.TEXT_NODE) {
+                result += node.textContent || '';
+                return;
+            }
+            if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return;
+
+            const tag = node.tagName?.toLowerCase();
+            if (['div', 'p', 'li', 'tr', 'br'].includes(tag) && result && !result.endsWith('\n')) {
+                result += '\n';
+            }
+
+            node.childNodes.forEach(walk);
+
+            if (['div', 'p', 'li', 'tr'].includes(tag) && result && !result.endsWith('\n')) {
+                result += '\n';
+            }
+        }
+
+        walk(el);
+        return result.replace(/[ \t]+\n/g, '\n');
+    }
+
+    function diffhlRangeHasStructuralBreak(range) {
+        const fragment = range.cloneContents();
+        return !!fragment.querySelector?.('div,p,li,tr,br,table,section,article,blockquote,h1,h2,h3,h4,h5,h6');
+    }
+
+    function diffhlCollectText(colid) {
+        const editor = document.getElementById('editor');
+        const id = Number(colid);
+        if (!editor || !Number.isInteger(id) || id < 1) return '';
+
+        const normalizedColor = normalizeCssColor(colorForHighlighter(id));
+        const candidates = Array.from(editor.querySelectorAll('span,mark,tspan')).filter(el =>
+            el.classList.contains('highlight' + id) || el.dataset.hlColid === String(id) ||
+            normalizeCssColor(el.style.backgroundColor) === normalizedColor);
+        const marked = new Set(candidates);
+        const elements = candidates.filter(el => {
+            for (let p = el.parentElement; p && p !== editor; p = p.parentElement) {
+                if (marked.has(p)) return false;
+            }
+            return true;
+        });
+
+        let out = '';
+        let prevRange = null;
+
+        elements.forEach(el => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+
+            if (out && prevRange) {
+                const between = document.createRange();
+                try {
+                    between.setStart(prevRange.endContainer, prevRange.endOffset);
+                    between.setEnd(range.startContainer, range.startOffset);
+                    if (between.toString().length > 0 || diffhlRangeHasStructuralBreak(between)) {
+                        if (!out.endsWith('\n')) out += '\n';
+                    }
+                } catch (_) {
+                    if (!out.endsWith('\n')) out += '\n';
+                }
+            }
+
+            out += diffhlTextWithNewlines(el);
+            prevRange = range;
+        });
+
+        return out.replace(/\n{3,}/g, '\n\n').replace(/[ \t]+\n/g, '\n').trim();
+    }
+
+    function diffhl(arg1, arg2, arg3 = null) {
+        let granularity = arg1;
+        let colid1 = arg2;
+        let colid2 = arg3;
+
+        if (arg3 == null && Number.isInteger(Number(arg1)) && Number.isInteger(Number(arg2))) {
+            granularity = 'line';
+            colid1 = arg1;
+            colid2 = arg2;
+        }
+
+        granularity = granularity || 'line';
+        const left = diffhlCollectText(colid1);
+        const right = diffhlCollectText(colid2);
+        if (!left && !right) {
+            setStatus(`diffhl: no text found for highlighters ${colid1} or ${colid2}.`);
+            return [];
+        }
+        if (!left) setStatus(`diffhl: no text found for highlighter ${colid1}.`);
+        if (!right) setStatus(`diffhl: no text found for highlighter ${colid2}.`);
+        return renderDiffNotesPopup(left, right, { granularity });
     }
 
     function ensureDiffNotesPopup() {
@@ -5665,21 +6860,13 @@
         const title = document.createElement('strong');
         title.textContent = 'Note Diff';
         const controls = document.createElement('div');
-        ['line', 'word', 'char'].forEach(mode => {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.textContent = mode;
-            button.addEventListener('click', () => {
-                if (diffNotesPopup.dataset.left != null) {
-                    renderDiffNotesPopup(
-                        base64DecodeUtf8(diffNotesPopup.dataset.left),
-                        base64DecodeUtf8(diffNotesPopup.dataset.right),
-                        { granularity: mode }
-                    );
-                }
-            });
-            controls.appendChild(button);
-        });
+        const modes = document.createElement('select');
+        modes.setAttribute('aria-label', 'Comparison mode');
+        for (const mode of ['line', 'word', 'char', 'sline', 'sword', 'schar']) {
+            modes.add(new Option(mode.startsWith('s') ? 'Sorted ' + mode.slice(1) : mode, mode));
+        }
+        modes.addEventListener('change', () => refreshDiffNotesPopup(modes.value));
+        controls.appendChild(modes);
         const closeButton = document.createElement('button');
         closeButton.type = 'button';
         closeButton.textContent = 'Close';
@@ -5697,27 +6884,43 @@
         ensurePopupTextSearchControls(diffNotesPopup, diffNotesBody, diffNotesBody);
     }
 
+    let currentComparison = null;
+
+    function refreshDiffNotesPopup(mode) {
+        if (!currentComparison || diffNotesPopup?.style.display !== 'block') return;
+        const { left, right, opts } = currentComparison;
+        return renderDiffNotesPopup(left, right, { ...opts, granularity: mode || opts.granularity });
+    }
+
     function renderDiffNotesPopup(text1, text2, opts = {}) {
-        const granularity = opts.granularity || 'line';
-        diffNotesGranularity = granularity;
-        ensureDiffNotesPopup();
-        let segments = lcsDiffTokens(
-            tokeniseDiffText(text1, granularity, opts),
-            tokeniseDiffText(text2, granularity, opts)
-        );
-        if (granularity === 'line') {
-            segments = applyLineDiffContext(segments, diffContext);
+        const mode = resolveDiffGranularity(opts.granularity || opts.mode);
+        let segments;
+        try {
+            segments = diffTextSegmentsForGranularity(text1, text2, mode, opts);
+        } catch (err) {
+            setStatus(err.message);
+            return [];
         }
-        diffNotesBody.innerHTML = '';
-        popupTextSearchClearDomHighlights(diffNotesBody.id);
-        segments.forEach(seg => {
+        ensureDiffNotesPopup();
+        currentComparison = { left: text1, right: text2, opts: { ...opts, granularity: mode } };
+        diffNotesGranularity = mode;
+        diffNotesPopup.querySelector('select').value = mode;
+        const changes = segments.reduce((acc, seg) => {
+            if (seg.type === 'insert' || seg.type === 'delete') acc[seg.type] += seg.text.length;
+            return acc;
+        }, { insert: 0, delete: 0 });
+        diffNotesPopup.querySelector('strong').textContent = 'Diff (' + mode + '): -' + changes.delete + ' +' + changes.insert;
+        const visible = mode.endsWith('line') ? applyLineDiffContext(segments, getDiffContextFromOptions(opts)) : segments;
+        diffNotesBody.replaceChildren();
+        visible.forEach(seg => {
             const span = document.createElement('span');
-            span.className = `diff-notes-${seg.type}`;
+            span.className = 'diff-notes-' + seg.type;
             span.textContent = seg.text;
             diffNotesBody.appendChild(span);
         });
         diffNotesPopup.style.display = 'block';
-        setStatus(`diffnotes: ${granularity} diff shown.`);
+        popupTextSearchRehighlight(diffNotesBody.id);
+        return segments;
     }
 
     function closeDiffNotesPopup() {
@@ -5731,7 +6934,8 @@
     }
 
     function startDiffNotesPickMode(opts = {}) {
-        diffNotesPickState = { first: null, opts: normalizedDiffOptions(opts) };
+        if (uuidPickMode) cancelUuidPickMode();
+        diffNotesPickState = { first: null, opts };
         editor.classList.add('diff-notes-picking');
         setStatus('diffnotes: click the first note, then the second note. Esc cancels.');
     }
@@ -5752,16 +6956,14 @@
 
     function diffnotes(note1, note2, opts = {}) {
         if (arguments.length === 0 || (arguments.length === 1 && typeof note1 === 'object' && !note1.nodeType)) {
-            startDiffNotesPickMode(normalizedDiffOptions(note1 || {}));
+            startDiffNotesPickMode(note1 || {});
             return;
         }
-        const options = normalizedDiffOptions(opts);
+        const options = typeof opts === 'string' ? { granularity: opts } : opts;
         const left = getDiffNoteText(note1);
         const right = getDiffNoteText(note2);
         ensureDiffNotesPopup();
-        diffNotesPopup.dataset.left = base64EncodeUtf8(left);
-        diffNotesPopup.dataset.right = base64EncodeUtf8(right);
-        renderDiffNotesPopup(left, right, options);
+        return renderDiffNotesPopup(left, right, options);
     }
 
     function ensureTextPopup() {
@@ -6281,6 +7483,120 @@
         scheduleSend();
     }
 
+    function fixGitHubDiffLayout(containerId = "diff-content-parent") {
+        const container = document.getElementById(containerId);
+        if (!container || !editor.contains(container)) return;
+
+        const colors = {
+            addition: "#D0F9CD",
+            deletion: "#FFCCCC"
+        };
+
+        // 1. Fix line-number columns
+        container.querySelectorAll("td.diff-line-number").forEach(td => {
+            Object.assign(td.style, {
+                whiteSpace: "nowrap",
+                minWidth: "55px",
+                width: "55px",
+                boxSizing: "border-box",
+                textAlign: "right",
+                paddingLeft: "8px",
+                paddingRight: "8px",
+                verticalAlign: "top"
+            });
+
+            const code = td.querySelector("code");
+            if (code) {
+                Object.assign(code.style, {
+                    whiteSpace: "nowrap",
+                    display: "inline-block"
+                });
+            }
+        });
+
+        // 2. Restore table layout
+        container.querySelectorAll("table").forEach(table => {
+            Object.assign(table.style, {
+                tableLayout: "auto",
+                borderCollapse: "collapse",
+                width: "100%"
+            });
+        });
+
+        // 3. Keep code and +/- markers aligned
+        container.querySelectorAll("td.diff-text-cell").forEach(td => {
+            Object.assign(td.style, {
+                whiteSpace: "pre",
+                verticalAlign: "top",
+                overflowWrap: "normal",
+                wordBreak: "normal"
+            });
+        });
+
+        container.querySelectorAll("code.diff-text").forEach(code => {
+            Object.assign(code.style, {
+                display: "block",
+                whiteSpace: "pre",
+                overflowWrap: "normal",
+                wordBreak: "normal"
+            });
+        });
+
+        container.querySelectorAll(".diff-text-inner").forEach(el => {
+            Object.assign(el.style, {
+                display: "inline",
+                whiteSpace: "pre",
+                overflowWrap: "normal",
+                wordBreak: "normal"
+            });
+        });
+
+        container.querySelectorAll(
+            ".diff-text-marker, .diff-line-marker, .diff-code-marker"
+        ).forEach(marker => {
+            Object.assign(marker.style, {
+                display: "inline",
+                whiteSpace: "pre",
+                verticalAlign: "baseline"
+            });
+        });
+
+        // 4. Colour additions and deletions
+        container.querySelectorAll("tr.diff-line-row").forEach(row => {
+
+            const code = row.querySelector(
+                "code.diff-text.addition, code.diff-text.deletion"
+            );
+
+            if (!code) return;
+
+            const type = code.classList.contains("addition")
+                ? "addition"
+                : "deletion";
+
+            const color = colors[type];
+
+            // Colour the entire row, including line-number cells.
+            row.querySelectorAll("td.diff-line-number, td.diff-text-cell")
+                .forEach(td => {
+                    td.style.backgroundColor = color;
+                });
+
+            // Colour the marker and code content.
+            // Also override any unresolved GitHub CSS variables.
+            code.style.backgroundColor = color;
+
+            code.querySelectorAll(".diff-text-marker, .diff-text-inner")
+                .forEach(el => {
+                    el.style.backgroundColor = color;
+                });
+        });
+
+        // 5. Allow horizontal scrolling for long source lines
+        container.style.overflowX = "auto";
+        scheduleSend();
+    }
+
     function sanitizeHtml() {
         editor.innerHTML = postProcessForEmail(editor.innerHTML);
         hydrateEditorControls(editor);
@@ -6475,6 +7791,130 @@
         buttons.forEach(button => button.remove());
         setStatus(`Removed ${buttons.length} button${buttons.length === 1 ? '' : 's'} from the editor.`);
         scheduleSend();
+    }
+
+    function instrjava(startId = 1000) {
+      if (!Number.isSafeInteger(startId)) throw new TypeError('Expected an integer starting probe id.');
+      let src = getPlainTextForIndexing();
+
+      // Insert import after leading package (if any), once
+      if (!/^\s*import\s+com\.mprewriter\.utils\.\*\s*;/m.test(src)) {
+        const pkgMatch = src.match(/^\s*package\s+[^;]+;\s*/m);
+        if (pkgMatch && pkgMatch.index === 0) {
+          src = src.slice(0, pkgMatch[0].length) + "import com.mprewriter.utils.*;\n" + src.slice(pkgMatch[0].length);
+        }
+      }
+
+      let i = 0, n = src.length;
+      let out = '';
+      let loc = startId;
+      let inserted = 0;
+
+      // simple states
+      let inSL = false, inML = false, inSQ = false, inDQ = false, inChar = false, esc = false;
+
+      // helpers
+      function isWS(ch) { return /\s/.test(ch); }
+      function rightUnsafeLookahead(idx) {
+        // look at next non-space chunk
+        let j = idx;
+        while (j < n && /\s/.test(src[j])) j++;
+        // unsafe: starts with digit, quote, }, "mprewriter", "super(", "this("
+        if (j < n && /[0-9"}']/.test(src[j])) return true;
+        if (src.slice(j, j+10) === 'mprewriter') return true;
+        if (/^super\s*\(/.test(src.slice(j))) return true;
+        if (/^this\s*\(/.test(src.slice(j))) return true;
+        return false;
+      }
+      function lastBoundaryBefore(idx) {
+        // last of start, ';', '{', '}', or a newline that likely delimits a label
+        let k = idx - 1, best = 0;
+        for (; k >= 0; k--) {
+          const c = src[k];
+          if (c === ';' || c === '{' || c === '}' || c === '\n') { best = k + 1; break; }
+        }
+        return best;
+      }
+      function isSkippableBlockOpener(segment) {
+        // if the segment (from last boundary to '{') contains class|enum|interface|switch before the brace
+        // ignore parens content roughly
+        const s = segment.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, ' '); // strip comments
+        return /\b(class|enum|interface|switch)\b[\s\S]*\{$/.test(s);
+      }
+      function isCaseOrDefaultLabel(lineStartIdx, colonIdx) {
+        const seg = src.slice(lineStartIdx, colonIdx);
+        // remove comments
+        const s = seg.replace(/\/\/.*$/m, '').replace(/\/\*[\s\S]*?\*\//g, '');
+        return /\bcase\b[\s\S]*$/.test(s) || /\bdefault\b\s*$/.test(s);
+      }
+
+      while (i < n) {
+        const ch = src[i], next = src[i+1];
+
+        // handle comment/string states
+        if (inSL) {
+          out += ch;
+          if (ch === '\n') inSL = false;
+          i++; continue;
+        }
+        if (inML) {
+          out += ch;
+          if (ch === '*' && next === '/') { out += next; i += 2; inML = false; continue; }
+          i++; continue;
+        }
+        if (inSQ) {
+          out += ch;
+          if (!esc && ch === "'") inSQ = false;
+          esc = ch === '\\' && !esc;
+          i++; continue;
+        }
+        if (inDQ) {
+          out += ch;
+          if (!esc && ch === '"') inDQ = false;
+          esc = ch === '\\' && !esc;
+          i++; continue;
+        }
+
+        // enter states
+        if (ch === '/' && next === '/') { out += ch + next; i += 2; inSL = true; continue; }
+        if (ch === '/' && next === '*') { out += ch + next; i += 2; inML = true; continue; }
+        if (ch === "'") { out += ch; inSQ = true; esc = false; i++; continue; }
+        if (ch === '"') { out += ch; inDQ = true; esc = false; i++; continue; }
+
+        // CASE/DEFAULT labels: instrument after colon
+        if (ch === ':') {
+          const lineStart = lastBoundaryBefore(i);
+          if (isCaseOrDefaultLabel(lineStart, i) && !rightUnsafeLookahead(i + 1)) {
+            out += ch + 'mprewriter.scope_START(' + (loc++) + ');';
+            inserted++;
+            i++; continue;
+          }
+        }
+
+        // Block openers: instrument after '{' if not class/enum/interface/switch
+        if (ch === '{') {
+          const start = lastBoundaryBefore(i);
+          const segment = src.slice(start, i + 1); // include '{'
+          if (!isSkippableBlockOpener(segment) && !rightUnsafeLookahead(i + 1)) {
+            out += ch + 'mprewriter.scope_START(' + (loc++) + ');';
+            inserted++;
+            i++; continue;
+          }
+        }
+
+        // default copy
+        out += ch;
+        i++;
+      }
+
+      // write back
+      saveSnapshot();
+      clearAllCursors(false);
+      editor.innerHTML = textToSpectralHtml(out);
+      lineNumbersShown = false;
+      savedEditorRange = null;
+      scheduleSend();
+      return { inserted, lastId: loc - 1 };
     }
 
     function cleanInstrumentation() {
@@ -6781,13 +8221,34 @@
         return selection.toString();
     }
 
+    function getLegacyNoteMessageFromOnclick(btn) {
+        const onclick = btn?.getAttribute('onclick') || '';
+        const match = onclick.match(/showText\s*\(\s*([`'"])([\s\S]*?)\1/);
+        if (!match) return null;
+
+        try {
+            atob(match[2]);
+            return match[2];
+        } catch (_) {
+            return null;
+        }
+    }
+
     function hydrateEditorControls(root) {
+        root.querySelectorAll('button[onclick*="showText"]').forEach(button => {
+            const encoded = getLegacyNoteMessageFromOnclick(button);
+            if (encoded == null) return;
+            button.classList.add('note-button');
+            button.dataset.message = encoded;
+            button.removeAttribute('onclick');
+        });
         root.querySelectorAll('.note-button').forEach(button => {
             button.textContent = 'N';
+            button.removeAttribute('onclick');
             button.removeEventListener('click', noteButtonClickHandler);
             button.addEventListener('click', noteButtonClickHandler);
         });
-        root.querySelectorAll('a[onclick]').forEach(anchor => {
+        root.querySelectorAll('a[onclick], area[onclick]').forEach(anchor => {
             const onclick = anchor.getAttribute('onclick') || '';
             const match = onclick.match(/selectText\(['"]([^'"]+)['"]\)/);
             if (match) {
@@ -6795,13 +8256,105 @@
                 anchor.removeAttribute('onclick');
             }
         });
-        root.querySelectorAll('a[data-select-id]').forEach(anchor => {
+        root.querySelectorAll('a[data-select-id], area[data-select-id]').forEach(anchor => {
             anchor.removeEventListener('click', internalLinkClickHandler);
             anchor.addEventListener('click', internalLinkClickHandler);
         });
         root.querySelectorAll('.image-button-reveal').forEach(button => {
-            button.addEventListener('click', () => showImageFromButton(button));
+            button.removeAttribute('onclick');
+            button.removeEventListener('click', revealImageClick);
+            button.addEventListener('click', revealImageClick);
         });
+    }
+
+    function revealImageClick(event) {
+        showImageFromButton(event.currentTarget);
+    }
+
+    function slideTemplate(n, opts = {}) {
+      if (!Number.isInteger(n) || n < 1) {
+        throw new Error('slideTemplate: n must be a positive integer');
+      }
+
+      const targetSel   = opts.target || '#editor';
+      const replace     = opts.replace !== false; // default true
+      const titlePrefix = opts.titlePrefix || 'Slide ';
+      const topLabel    = opts.topLabel || 'TOP';
+
+      const root = document.querySelector(targetSel);
+      if (!root || !editor.contains(root)) throw new Error(`slideTemplate: cannot find ${targetSel}`);
+
+      // Random ID generator with collision-avoidance
+      const seen = new Set();
+      function randId(len = 14) {
+        const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+        let s = '';
+        for (let i = 0; i < len; i++) s += chars[Math.floor(Math.random() * chars.length)];
+        return s;
+      }
+      function uniqId() {
+        let id;
+        do { id = randId(); } while (seen.has(id) || document.getElementById(id));
+        seen.add(id);
+        return id;
+      }
+
+      // Build IDs: one for TOP + one per slide
+      const topId = uniqId();
+      const slideIds = Array.from({ length: n }, () => uniqId());
+
+      // Helper to create a spacer line like your sample
+      const spacer = () => '<pre><span></span> </pre>';
+
+      // Compose HTML
+      let html = '';
+
+      // TOP anchor
+      html += `</pre><span id=${topId}><pre>${escapeHtml(topLabel)}</pre></span>${spacer()}\n`;
+
+      // Slides
+      for (let i = 0; i < n; i++) {
+        const thisId = slideIds[i];
+        const prevId = i > 0 ? slideIds[i - 1] : null;
+        const nextId = i < n - 1 ? slideIds[i + 1] : null;
+
+        // Slide header
+        html += `\n</pre><span id=${thisId}><pre>${escapeHtml(titlePrefix + (i + 1))}</pre></span>${spacer()}`;
+
+        // Links row(s): prev (if any), next (if any), top (always)
+        if (prevId) {
+          html += ` <a href=#${prevId} data-select-id="${prevId}">prev</a>${spacer()}`;
+        }
+        if (nextId) {
+          html += ` <a href=#${nextId} data-select-id="${nextId}">next</a>${spacer()}`;
+        }
+        html += ` <a href=#${topId} data-select-id="${topId}">top</a>${spacer()}\n`;
+        html += "<br/><br/><br/>\n"
+      }
+
+      // Insert into editor
+      if (replace) {
+        saveSnapshot();
+        clearAllCursors(false);
+        root.innerHTML = html;
+      } else {
+        // Append in a block to avoid messing with current selection one node at a time
+        const div = document.createElement('div');
+        div.innerHTML = html;
+        while (div.firstChild) root.appendChild(div.firstChild);
+      }
+
+      hydrateEditorControls(root);
+      scheduleSend();
+      return html;
+
+      // --- helpers ---
+      function escapeHtml(s) {
+        return String(s)
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;');
+      }
     }
 
     function target(optionalId) {
@@ -6828,11 +8381,95 @@
         scheduleSend();
     }
 
+    let pendingImageMap = null;
+
+    function addImageMapLink2(targetId = lastTargetId) {
+        if (!targetId || !editor.contains(document.getElementById(targetId))) {
+            setStatus('Set a target before linking part of an image.');
+            return;
+        }
+        if (pendingImageMap) pendingImageMap.abort();
+        svgPicker?.abort();
+        const session = new AbortController();
+        pendingImageMap = session;
+        const previousCursor = editor.style.cursor;
+        editor.style.cursor = 'crosshair';
+        let first = null;
+        session.signal.addEventListener('abort', () => {
+            pendingImageMap = null;
+            editor.style.cursor = previousCursor;
+        }, { once: true });
+        window.addEventListener('keydown', event => {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                session.abort();
+                setStatus('Image link cancelled.');
+            }
+        }, { capture: true, signal: session.signal });
+        editor.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            const img = event.target.closest('img');
+            if (!img || (first && first.img !== img)) {
+                setStatus('Pick both corners on the same image.');
+                return;
+            }
+            const rect = img.getBoundingClientRect();
+            if (!rect.width || !rect.height) return;
+            const x = (event.clientX - rect.left) / rect.width;
+            const y = (event.clientY - rect.top) / rect.height;
+            if (!first) {
+                first = { img, x, y };
+                setStatus('Pick the opposite corner. Escape cancels.');
+                return;
+            }
+            const name = img.useMap.slice(1) || generateRandomId();
+            let map = Array.from(editor.querySelectorAll('map')).find(item => item.name === name);
+            if (!map) {
+                map = document.createElement('map');
+                map.name = name;
+                img.after(map);
+                img.useMap = '#' + name;
+            }
+            const area = document.createElement('area');
+            area.shape = 'rect';
+            area.dataset.norm = [Math.min(x, first.x), Math.min(y, first.y), Math.max(x, first.x), Math.max(y, first.y)].join(',');
+            area.dataset.selectId = targetId;
+            area.href = '#' + encodeURIComponent(targetId);
+            area.alt = 'Go to ' + targetId;
+            map.appendChild(area);
+            syncImageMapFor(img);
+            area.addEventListener('click', internalLinkClickHandler);
+            session.abort();
+            scheduleSend();
+            setStatus('Image link added.');
+        }, { capture: true, signal: session.signal });
+        setStatus('Pick the first corner on the image. Escape cancels.');
+        return () => session.abort();
+    }
+
+    function syncImageMapFor(img) {
+        if (!img.useMap) return;
+        const map = Array.from(editor.querySelectorAll('map')).find(item => '#' + item.name === img.useMap);
+        if (!map || !img.clientWidth || !img.clientHeight) return;
+        map.querySelectorAll('area[data-norm]').forEach(area => {
+            const coords = area.dataset.norm.split(',').map(Number);
+            if (coords.length === 4 && coords.every(Number.isFinite)) {
+                area.coords = coords.map((v, i) => Math.round(v * (i % 2 ? img.clientHeight : img.clientWidth))).join(',');
+            }
+        });
+    }
+
+    window.addEventListener('resize', () => editor.querySelectorAll('img[usemap]').forEach(syncImageMapFor));
+    editor.addEventListener('load', event => {
+        if (event.target.matches?.('img[usemap]')) syncImageMapFor(event.target);
+    }, true);
+
     function link(optionalId) {
         const range = getInsertionRange();
         if (!range || range.collapsed) {
-            setStatus('No selection saved to link.');
-            return;
+            return addImageMapLink2(optionalId || lastTargetId);
         }
 
         const targetId = optionalId || lastTargetId;
@@ -6930,12 +8567,38 @@
         }
     }
 
+    const doubleClickTokenOptionIds = [
+        'doubleClickMultiwordMode', 'doubleClickPunctuationTokenMode', 'doubleClickHyphenatedMode'
+    ];
+
+    function wordbridge(characters = '') {
+        if (typeof characters !== 'string') {
+            throw new TypeError('wordbridge expects a string of connector characters.');
+        }
+        doubleClickWordBridge = characters;
+        doubleClickTokenOptionIds.forEach(id => {
+            const option = document.getElementById(id);
+            if (option) option.checked = false;
+        });
+        const message = characters.length
+            ? 'Double-click word connectors: ' + JSON.stringify(characters)
+            : 'Double-click words: alphanumeric and underscore only.';
+        setStatus(message);
+        return message;
+    }
+
+    doubleClickTokenOptionIds.forEach(id => {
+        document.getElementById(id)?.addEventListener('change', () => {
+            doubleClickWordBridge = null;
+        });
+    });
+
     function getDoubleClickHighlightText(event) {
         const selected = getSelectedTextInsideEditor().trim();
         const multiwordMode = document.getElementById('doubleClickMultiwordMode')?.checked;
         const punctuationTokenMode = document.getElementById('doubleClickPunctuationTokenMode')?.checked;
         const hyphenatedMode = document.getElementById('doubleClickHyphenatedMode')?.checked;
-        if (!multiwordMode && !punctuationTokenMode && !hyphenatedMode) {
+        if (doubleClickWordBridge === null && !multiwordMode && !punctuationTokenMode && !hyphenatedMode) {
             return selected;
         }
 
@@ -6948,7 +8611,9 @@
 
         const offset = getDoubleClickTextOffset(textNode, range);
         let expanded = '';
-        if (multiwordMode) {
+        if (doubleClickWordBridge !== null) {
+            expanded = getTokenSequenceAtTextOffset(textNode.nodeValue || '', offset, 'custom');
+        } else if (multiwordMode) {
             expanded = getTokenSequenceAtTextOffset(textNode.nodeValue || '', offset, 'phrase');
         } else if (punctuationTokenMode) {
             expanded = getTokenSequenceAtTextOffset(textNode.nodeValue || '', offset, 'punctuation');
@@ -6988,11 +8653,15 @@
         const source = String(text || '');
         if (!source) return '';
         const safeOffset = Math.max(0, Math.min(offset, Math.max(0, source.length - 1)));
-        const tokenPattern = mode === 'phrase'
-            ? /[A-Za-z0-9_]+(?:[ -]+[A-Za-z0-9_]+)*/g
-            : mode === 'punctuation'
-                ? /[A-Za-z0-9_]+(?:[-.,/:+*&]+[A-Za-z0-9_]+)*/g
-                : /[A-Za-z0-9_]+(?:-+[A-Za-z0-9_]+)*/g;
+        const connectors = mode === 'custom' ? doubleClickWordBridge
+            : mode === 'phrase' ? ' -'
+            : mode === 'punctuation' ? '-.,/:+*&' : '-';
+        // Hex escapes keep supplied characters literal inside the character class.
+        const connectorClass = Array.from(new Set((connectors || '').split('')))
+            .map(character => String.fromCharCode(92) + 'u' + character.charCodeAt(0).toString(16).padStart(4, '0'))
+            .join('');
+        const tokenPattern = new RegExp('[A-Za-z0-9_]+' +
+            (connectorClass ? '(?:[' + connectorClass + ']+[A-Za-z0-9_]+)*' : ''), 'g');
         let match;
         while ((match = tokenPattern.exec(source)) !== null) {
             const start = match.index;
@@ -7060,65 +8729,73 @@
         }
 
         const matches = [];
-        const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT, {
-            acceptNode(node) {
-                const parent = node.parentElement;
-                if (!node.nodeValue || !parent || parent.closest('button, a, textarea, #textPopup')) {
-                    return NodeFilter.FILTER_REJECT;
+        const shouldShowResults = document.getElementById('showSearchResults').checked;
+        let parts = [];
+        let text = '';
+        function flush() {
+            let first = 0;
+            for (const hit of text.matchAll(regex)) {
+                if (!hit[0].length) continue;
+                const start = hit.index, end = start + hit[0].length;
+                while (first < parts.length && parts[first].end <= start) first++;
+                const pieces = [];
+                for (let i = first; i < parts.length && parts[i].start < end; i++) {
+                    const part = parts[i];
+                    pieces.push({ node: part.node, start: Math.max(0, start - part.start),
+                        end: Math.min(part.end, end) - part.start });
                 }
-                return NodeFilter.FILTER_ACCEPT;
+                if (pieces.length) matches.push({ pieces, text: hit[0],
+                    beforeContext: text.slice(Math.max(0, start - 48), start).split('\n').pop(),
+                    afterContext: text.slice(end, end + 48).split('\n')[0] });
             }
-        });
-
-        let node = walker.nextNode();
-        while (node) {
-            regex.lastIndex = 0;
-            let match = regex.exec(node.nodeValue || '');
-            while (match) {
-                if (match[0].length === 0) {
-                    regex.lastIndex += 1;
-                } else {
-                    matches.push({
-                        node,
-                        start: match.index,
-                        end: match.index + match[0].length,
-                        text: match[0]
-                    });
+            parts = [];
+            text = '';
+        }
+        function visit(node) {
+            if (node.nodeType === Node.TEXT_NODE) {
+                const start = text.length;
+                text += node.data;
+                if (text.length > start) parts.push({ node, start, end: text.length });
+            } else if (node.nodeType === Node.ELEMENT_NODE) {
+                if (node.matches('a,button,textarea,input,style,script,.cursor,.line-number')) {
+                    flush();
+                    return;
                 }
-                match = regex.exec(node.nodeValue || '');
+                if (node.matches('br')) { text += '\n'; return; }
+                if (node.matches('svg')) flush();
+                const block = node.matches('div,p,li,tr,h1,h2,h3,h4,h5,h6');
+                if (block && text && !text.endsWith('\n')) text += '\n';
+                node.childNodes.forEach(visit);
+                if (block) text += '\n';
+                if (node.matches('svg')) flush();
             }
-            node = walker.nextNode();
         }
-
-        matches.sort((a, b) => {
-            if (a.node === b.node) return a.start - b.start;
-            const position = a.node.compareDocumentPosition(b.node);
-            if (position & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
-            if (position & Node.DOCUMENT_POSITION_PRECEDING) return 1;
-            return 0;
-        });
-
-        const shouldShowResults = document.getElementById('showSearchResults')?.checked && Number(colid) >= 1 && Number(colid) <= 7;
-        if (shouldShowResults) {
-            prepareSearchResults(source, colid, matches);
-        }
-
+        editor.childNodes.forEach(visit);
+        flush();
         matches.slice().reverse().forEach(match => {
-            const span = wrapTextRange(match.node, match.start, match.end, color, {
-                className: colid ? `highlight${colid}` : 'highlight',
-                id: match.resultId,
-                colid
-            });
-            if (span && shouldShowResults) {
-                span.setAttribute('data-spectral-search-result', '1');
+            let first, last;
+            for (const part of match.pieces.reverse()) {
+                const span = wrapTextRange(part.node, part.start, part.end, color, {
+                    className: colid ? 'highlight' + colid : 'highlight', colid
+                });
+                if (span) { first = span; last ||= span; }
             }
+            if (shouldShowResults && first) {
+                match.range = document.createRange();
+                match.range.setStart(first, 0);
+                match.range.setEnd(last, last.childNodes.length);
+                match.first = first;
+            }
+            delete match.pieces;
         });
 
-        if (matches.length) {
+        if (matches.length && !shouldShowResults) {
             normalizeEditorDom(editor, { quiet: true });
         }
 
         if (shouldShowResults) {
+            resultsByColor.set(String(colid), { source, matches });
+            prepareSearchResults(source, colid, matches);
             showSearchResults(matches);
         }
         return matches.length;
@@ -7130,14 +8807,12 @@
         searchResultsList.textContent = '';
 
         matches.forEach((match, index) => {
-            match.resultId = `srch_${generateRandomId(14)}`;
-            match.beforeContext = searchContextBefore(match.node, match.start);
-            match.afterContext = searchContextAfter(match.node, match.end);
+
 
             const row = document.createElement('button');
             row.type = 'button';
             row.className = 'search-result-row';
-            row.addEventListener('click', () => selectSearchResult(match.resultId));
+            row.addEventListener('click', () => selectSearchResult(match));
 
             const number = document.createElement('span');
             number.className = 'search-result-number';
@@ -7188,6 +8863,19 @@
 
         const header = document.createElement('div');
         header.className = 'search-results-header';
+        header.addEventListener('pointerdown', event => {
+            if (event.button !== 0 || event.target.closest('button')) return;
+            const bounds = searchResultsPopup.getBoundingClientRect();
+            const dx = event.clientX - bounds.left;
+            const dy = event.clientY - bounds.top;
+            header.setPointerCapture(event.pointerId);
+            header.onpointermove = move => {
+                searchResultsPopup.style.right = 'auto';
+                searchResultsPopup.style.left = Math.max(0, Math.min(innerWidth - bounds.width, move.clientX - dx)) + 'px';
+                searchResultsPopup.style.top = Math.max(0, Math.min(innerHeight - header.offsetHeight, move.clientY - dy)) + 'px';
+            };
+            header.onlostpointercapture = () => { header.onpointermove = null; };
+        });
         searchResultsTitle = document.createElement('strong');
 
         const closeButton = document.createElement('button');
@@ -7212,38 +8900,17 @@
         }
     }
 
-    function selectSearchResult(resultId) {
-        const element = document.getElementById(resultId);
-        if (!element) {
-            setStatus('Search result is no longer available.');
+    function selectSearchResult(match) {
+        if (!match.first || !editor.contains(match.first) || match.range.toString().replace(/\s/g, '') !== match.text.replace(/\s/g, '')) {
+            setStatus('Text changed. Run the search again.');
             return;
         }
-
-        const range = document.createRange();
-        range.selectNodeContents(element);
+        editor.focus();
         const selection = window.getSelection();
         selection.removeAllRanges();
-        selection.addRange(range);
-        savedEditorRange = range.cloneRange();
-        element.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
-        editor.focus();
-        setStatus(`Selected search result: ${element.textContent || resultId}`);
-    }
-
-    function searchContextBefore(node, start) {
-        return compactSearchContext((node.nodeValue || '').slice(Math.max(0, start - 48), start), true);
-    }
-
-    function searchContextAfter(node, end) {
-        return compactSearchContext((node.nodeValue || '').slice(end, end + 48), false);
-    }
-
-    function compactSearchContext(text, leading) {
-        const compact = String(text || '').replace(/\s+/g, ' ');
-        if (!compact) {
-            return '';
-        }
-        return leading ? `...${compact}` : `${compact}...`;
+        selection.addRange(match.range.cloneRange());
+        savedEditorRange = match.range.cloneRange();
+        match.first.scrollIntoView({ block: 'center', inline: 'nearest' });
     }
 
     function collectWholeWordMatches(node, word) {
@@ -7280,7 +8947,8 @@
     }
 
     function highlightToolbarStyles() {
-        const styles = {};
+        const styles = { ...highlightEmphasis };
+        if (highlightForeground) styles.color = highlightForeground;
         const font = document.getElementById('fontChooser')?.value;
         const size = document.getElementById('sizeChooser')?.value;
         if (font && font !== 'No Selection') {
@@ -7651,7 +9319,7 @@
             6: '#ccddf7',
             7: '#ffffff'
         };
-        return colors[colid] || randomHilightColor();
+        return document.getElementById('hlButton' + colid)?.dataset.highlight || colors[colid] || randomHilightColor();
     }
 
     function getPlainText() {
@@ -7659,6 +9327,10 @@
         removeLineNumbers(clone);
         clone.querySelectorAll('.cursor').forEach(span => span.remove());
         clone.querySelectorAll('.cursor-marker').forEach(span => span.remove());
+        clone.querySelectorAll(
+            'svg, img, picture, audio, video, canvas, object, embed, iframe, ' +
+            'button, .note-button, .image-button-reveal, .spectral-attachment'
+        ).forEach(element => element.remove());
         return cleanInvisibleChars(extractTextWithLineBreaks(clone));
     }
 
@@ -7770,6 +9442,171 @@
         }
     }
 
+    const svgPanState = {
+        enabled: false,
+        active: false,
+        pointerId: null,
+        startX: 0,
+        startY: 0,
+        startScrollLeft: 0,
+        startScrollTop: 0,
+        startPageScrollLeft: 0,
+        startPageScrollTop: 0,
+        moved: false,
+        button: 0,
+        suppressNextMouseUp: false,
+        suppressNextClick: false,
+        suppressNextContextMenu: false
+    };
+
+    function editorHasInlineSvg(editor) {
+        return !!(editor && editor.querySelector('svg'));
+    }
+
+    function setSvgPanMode(enabled, quiet = false) {
+        const editor = document.getElementById('editor');
+        svgPanState.enabled = !!enabled;
+        if (editor) {
+            editor.classList.toggle('svg-pan-mode', svgPanState.enabled);
+            if (!svgPanState.enabled) editor.classList.remove('svg-panning');
+        }
+        if (quiet) return;
+        if (svgPanState.enabled && !editorHasInlineSvg(editor)) {
+            setStatus('SVG pan mode on. Load or insert an SVG, then drag it to pan.');
+        } else {
+            setStatus(svgPanState.enabled ? 'SVG pan mode on: drag SVGs to pan.' : 'SVG pan mode off: drag SVG text to select.');
+        }
+    }
+
+    function handleSvgPanModeToggle(event) {
+        setSvgPanMode(event.target.checked);
+    }
+
+    function getPanSvgTarget(event, editor) {
+        if (!editor || svgPicker || uuidPickMode || pendingImageMap || cursorInsertMode || diffNotesPickState || (event.button !== 0 && event.button !== 2)) return null;
+        if (!svgPanState.enabled) return null;
+        if (event.target.closest && event.target.closest('button,input,select,textarea,a')) return null;
+        const svg = event.target.closest && event.target.closest('svg');
+        return svg && editor.contains(svg) ? svg : null;
+    }
+
+    function getDocumentScroller() {
+        return document.scrollingElement || document.documentElement || document.body;
+    }
+
+    function elementCanScrollX(element) {
+        return !!(element && element.scrollWidth > element.clientWidth);
+    }
+
+    function elementCanScrollY(element) {
+        return !!(element && element.scrollHeight > element.clientHeight);
+    }
+
+    function startSvgPan(event) {
+        const editor = document.getElementById('editor');
+        const svg = getPanSvgTarget(event, editor);
+        if (!svg) return;
+        const pageScroller = getDocumentScroller();
+
+        svgPanState.active = true;
+        svgPanState.pointerId = event.pointerId;
+        svgPanState.startX = event.clientX;
+        svgPanState.startY = event.clientY;
+        svgPanState.startScrollLeft = editor.scrollLeft;
+        svgPanState.startScrollTop = editor.scrollTop;
+        svgPanState.startPageScrollLeft = pageScroller ? pageScroller.scrollLeft : window.pageXOffset;
+        svgPanState.startPageScrollTop = pageScroller ? pageScroller.scrollTop : window.pageYOffset;
+        svgPanState.moved = false;
+        svgPanState.button = event.button;
+        svgPanState.suppressNextMouseUp = false;
+        svgPanState.suppressNextClick = false;
+        svgPanState.suppressNextContextMenu = false;
+        editor.classList.add('svg-panning');
+
+        if (event.pointerId != null && editor.setPointerCapture) {
+            try { editor.setPointerCapture(event.pointerId); } catch (e) {}
+        }
+
+        const selection = window.getSelection();
+        if (selection) selection.removeAllRanges();
+        event.preventDefault();
+        event.stopPropagation();
+    }
+
+    function moveSvgPan(event) {
+        if (!svgPanState.active || event.pointerId !== svgPanState.pointerId) return;
+        const editor = document.getElementById('editor');
+        if (!editor) return;
+        const pageScroller = getDocumentScroller();
+
+        const dx = event.clientX - svgPanState.startX;
+        const dy = event.clientY - svgPanState.startY;
+        if (Math.abs(dx) > 2 || Math.abs(dy) > 2) svgPanState.moved = true;
+
+        if (elementCanScrollX(editor)) {
+            editor.scrollLeft = svgPanState.startScrollLeft - dx;
+        } else if (pageScroller) {
+            pageScroller.scrollLeft = svgPanState.startPageScrollLeft - dx;
+        }
+
+        if (elementCanScrollY(editor)) {
+            editor.scrollTop = svgPanState.startScrollTop - dy;
+        } else if (pageScroller) {
+            pageScroller.scrollTop = svgPanState.startPageScrollTop - dy;
+        }
+
+        event.preventDefault();
+        event.stopPropagation();
+    }
+
+    function endSvgPan(event) {
+        if (!svgPanState.active) return;
+        const editor = document.getElementById('editor');
+        svgPanState.active = false;
+        svgPanState.suppressNextMouseUp = svgPanState.moved;
+        svgPanState.suppressNextClick = svgPanState.moved;
+        svgPanState.suppressNextContextMenu = svgPanState.moved && svgPanState.button === 2;
+        if (editor) {
+            editor.classList.remove('svg-panning');
+            if (event && event.pointerId != null && editor.releasePointerCapture) {
+                try { editor.releasePointerCapture(event.pointerId); } catch (e) {}
+            }
+        }
+        if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }
+
+    function suppressSvgPanClick(event) {
+        if (!svgPanState.suppressNextClick) return;
+        svgPanState.suppressNextClick = false;
+        event.preventDefault();
+        event.stopPropagation();
+    }
+
+    function suppressSvgPanContextMenu(event) {
+        if (!svgPanState.suppressNextContextMenu) return;
+        svgPanState.suppressNextContextMenu = false;
+        event.preventDefault();
+        event.stopPropagation();
+    }
+
+    function installSvgPanMode(editor) {
+        const toggle = document.getElementById('svgPanMode');
+        if (toggle) {
+            toggle.addEventListener('change', handleSvgPanModeToggle);
+            setSvgPanMode(toggle.checked, true);
+        }
+        editor.addEventListener('pointerdown', startSvgPan, true);
+        editor.addEventListener('pointermove', moveSvgPan, true);
+        editor.addEventListener('pointerup', endSvgPan, true);
+        editor.addEventListener('pointercancel', endSvgPan, true);
+        editor.addEventListener('click', suppressSvgPanClick, true);
+        editor.addEventListener('contextmenu', suppressSvgPanContextMenu, true);
+    }
+    installSvgPanMode(editor);
+
     window.Spectral = {
         version: 1,
         editor,
@@ -7795,12 +9632,19 @@
         startCmdServer: port => requestCmdServerControl('start', port),
         stopCmdServer: port => requestCmdServerControl('stop', port),
         moveSvg,
+        svgrotate,
+        svgscale,
         createNote,
         addCursorAtIndex,
         selectRangeByIndex,
         block_color,
         nested_block_color,
         diffnotes,
+        diffhl,
+        wordbridge,
+        exportEditorToLatex,
+        exportEditorToMarkdown,
+        editNearestImageAnnotation,
         searchnotes,
         setDiffContext,
         clearDiffContext,
@@ -7822,6 +9666,7 @@
         copyMarkdownToClipboard,
         copySelectionOuterHtmlToClipboard,
         hideCmd,
+        placeCursorAtEnd,
         scrollToBottom,
         scrollToTop,
         cmdhelp,
