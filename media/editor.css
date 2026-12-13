@@ -72,8 +72,23 @@
     width: 58px;
 }
 
-.spectral-dark { filter: invert(1) hue-rotate(180deg); background: white; }
-.spectral-dark :is(img, video, canvas) { filter: invert(1) hue-rotate(180deg); }
+/* Invert the rendered view so saved markup and custom swatch values stay intact. */
+:root.spectral-dark {
+    background: #fff;
+    color-scheme: light;
+    filter: invert(1);
+}
+
+/* Counter-invert raster media. Inline SVG stays in the view's color space
+   so editable SVG text highlights invert along with ordinary highlights. */
+.spectral-dark :is(img, video, canvas) {
+    filter: invert(1);
+}
+
+#toggle-dark-mode[aria-pressed="true"] {
+    outline: 2px solid currentColor;
+    outline-offset: -3px;
+}
 
 :root {
     color-scheme: light;

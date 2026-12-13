@@ -27,6 +27,31 @@
             await tick();
             if ($('status').textContent.includes('JS Cmd error:')) throw Error($('status').textContent);
         };
+        api.setEditorHtml('<span class="highlight1">let </span>'
+            + '<span style="background-color:rgb(240,160,80)">x = 1;</span>'
+            + '<svg xmlns="http://www.w3.org/2000/svg"><text><tspan data-spectral-svg-hl="1" stroke="#ffaabb">label</tspan></text></svg>'
+            + '<img alt="photo">');
+        const darkToggle = $('toggle-dark-mode');
+        const lightMarkup = api.getEditorHtml();
+        const customSwatch = $('hlButton1');
+        customSwatch.style.backgroundColor = '#f0a050';
+        const rootFilter = () => getComputedStyle(document.documentElement).filter;
+        darkToggle.click();
+        check(darkToggle.getAttribute('aria-pressed') === 'true' && rootFilter() === 'invert(1)',
+            'Dark mode inverts the view including CSS, custom and SVG highlights');
+        check(getComputedStyle(editor.querySelector('img')).filter === 'invert(1)'
+            && getComputedStyle(editor.querySelector('svg')).filter === 'none',
+            'Dark mode preserves raster colors and inverts editable SVGs with the view');
+        key(editor, 's', { ctrlKey: true });
+        const darkSave = messages.filter(message => message.type === 'saveAll').at(-1);
+        check(darkSave?.editorHtml === lightMarkup && darkSave.plainText === 'let x = 1;',
+            'Dark mode keeps saved HTML colors and compiler source intact');
+        await command('darken(false)');
+        check(darkToggle.getAttribute('aria-pressed') === 'false' && rootFilter() === 'none'
+            && customSwatch.style.backgroundColor === 'rgb(240, 160, 80)',
+            'JS Cmd disables dark mode and restores display of custom swatches');
+        customSwatch.style.removeProperty('background-color');
+
         api.setEditorHtml('one two three four five');
         editor.focus();
         getSelection().selectAllChildren(editor);

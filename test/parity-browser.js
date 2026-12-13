@@ -78,6 +78,19 @@ async function run() {
                     || selection.anchorOffset !== editor.childNodes.length) {
                     throw Error('Standalone placeCursorAtEnd did not move the insertion caret');
                 }
+                const darkToggle = document.querySelector('#toggle-dark-mode');
+                const root = document.documentElement;
+                const originalMarkup = editor.innerHTML;
+                const originalColor = document.querySelector('#editorBgColor').value;
+                darkToggle.click();
+                if (darkToggle.getAttribute('aria-pressed') !== 'true' || getComputedStyle(root).filter !== 'invert(1)') {
+                    throw Error('Standalone dark mode did not invert the page');
+                }
+                evaluateJsCommand('darken(false)');
+                if (darkToggle.getAttribute('aria-pressed') !== 'false' || getComputedStyle(root).filter !== 'none'
+                    || editor.innerHTML !== originalMarkup || document.querySelector('#editorBgColor').value !== originalColor) {
+                    throw Error('Standalone dark mode changed the stored document or failed to reset the view');
+                }
                 output.textContent = 'PASS: standalone companion, note, and placeCursorAtEnd command';
             } catch (err) { output.textContent = 'FAIL: ' + err.message; }
         };

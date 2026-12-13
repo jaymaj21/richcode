@@ -609,6 +609,7 @@ class SpectralWebEditorProvider {
         <button type="button" id="insert-attachment" title="Add attachment" aria-label="Add attachment"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><path d="m8 13 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l8-8a7 7 0 0 1 10 10l-7 7"/></svg></button>
       </div>
       <div class="toolbar" role="toolbar" aria-label="Spectral Web options toolbar">
+        <button type="button" id="toggle-dark-mode" aria-pressed="false" title="Toggle dark mode and invert highlight colors">Dark mode</button>
         <select id="fontChooser" title="Font for highlighters">
           <option value="No Selection">No Font Selection</option>
           <option value="Arial">Arial</option>

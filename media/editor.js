@@ -563,8 +563,14 @@
         sendTimer = window.setTimeout(sendChangeNow, 300);
     }
 
+    const darkModeButton = document.getElementById('toggle-dark-mode');
+    darkModeButton.addEventListener('click', () => {
+        darken(!document.documentElement.classList.contains('spectral-dark'));
+    });
+
     function darken(enabled = true) {
-        document.documentElement.classList.toggle('spectral-dark', Boolean(enabled));
+        const active = document.documentElement.classList.toggle('spectral-dark', Boolean(enabled));
+        darkModeButton.setAttribute('aria-pressed', String(active));
     }
 
     function toggleTools() {
