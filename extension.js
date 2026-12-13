@@ -589,24 +589,24 @@ class SpectralWebEditorProvider {
         <button type="button" data-remove-style="textDecoration" id="removeUnderlineButton" title="Remove underline from selection">not U</button>
         <button type="button" id="first-half-bold" title="Make left half of words bold faced">Bold L</button>
         <button type="button" id="second-half-bold" title="Make right half of words bold faced">Bold R</button>
-        <button type="button" id="set-target" title="Set target">Target</button>
-        <button type="button" id="link-target" title="Create link to target">Link</button>
-        <button type="button" id="external-link" title="Create external link">Ext Link</button>
-        <button type="button" id="clear-formatting" title="Clear highlighting/formatting from selection">Clear Formatting</button>
-        <button type="button" id="clear-highlights" title="Clear temporary highlighting">Clear Highlights</button>
-        <button type="button" id="iconize-images" title="Replace selected images with reveal buttons">Iconize Images</button>
-        <button type="button" id="scale-images" title="Scale selected or nearest image by percent">Scale Images</button>
+        <button type="button" id="set-target" title="Set target" aria-label="Set target"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg></button>
+        <button type="button" id="link-target" title="Create link to target" aria-label="Create link to target"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2m3 6a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2"/></svg></button>
+        <button type="button" id="external-link" title="Create external link" aria-label="Create external link"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><path d="M13 4h7v7m0-7-9 9m8 1v6H4V5h6"/></svg></button>
+        <button type="button" id="clear-formatting" title="Clear highlighting/formatting from selection" aria-label="Clear highlighting/formatting from selection"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><path d="m4 13 9-9a2 2 0 0 1 3 0l4 4a2 2 0 0 1 0 3l-9 9H8l-4-4a2 2 0 0 1 0-3Zm4-4 8 8m-5 3h10"/></svg></button>
+        <button type="button" id="clear-highlights" title="Clear temporary highlighting" aria-label="Clear temporary highlighting"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><path d="m4 15 8-8 5 5-8 8H4zm6-6 5 5M16 4l1 1m3 3 1 1M3 22h18"/></svg></button>
+        <button type="button" id="iconize-images" title="Replace selected images with reveal buttons" aria-label="Replace selected images with reveal buttons"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="m5 13 3-3 3 3 2-2 2 2m3 4h4m-2-2v4m-5 2h7"/></svg></button>
+        <button type="button" id="scale-images" title="Scale selected or nearest image by percent" aria-label="Scale selected or nearest image by percent"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5M9 15l6-6m-4 0h4v4"/></svg></button>
         <button type="button" id="insert-media-file" title="Embed an image, audio, or video file">+ Media</button>
         <button type="button" id="insert-svg-file" title="Insert an editable inline SVG file">+ SVG</button>
         <input type="color" id="editorBgColor" title="Editor Background Color" value="#ffffff">
         <button type="button" id="set-default-font" title="Set default font and size">DF</button>
-        <button type="button" id="copy-editor" title="Copy editor content to clipboard">Copy</button>
+        <button type="button" id="copy-editor" title="Copy editor content to clipboard" aria-label="Copy editor content to clipboard"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button>
         <button type="button" id="insert-html" title="Insert literal HTML or convert selected text to HTML">HTML</button>
         <button type="button" id="render-markdown" title="Render editor Markdown to HTML">Render MD</button>
         <button type="button" id="copy-markdown" title="Copy selection or editor as Markdown">Copy MD</button>
         <button type="button" id="js-command" title="Run JavaScript command inside the Spectral webview">JS Cmd</button>
-        <button type="button" id="insert-note" title="Create note">Note</button>
-        <button type="button" id="insert-attachment" title="Add attachment">Attach</button>
+        <button type="button" id="insert-note" title="Create note" aria-label="Create note"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><path d="M4 4h16v10l-6 6H4Zm10 16v-6h6M8 8h8m-8 4h4"/></svg></button>
+        <button type="button" id="insert-attachment" title="Add attachment" aria-label="Add attachment"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><path d="m8 13 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l8-8a7 7 0 0 1 10 10l-7 7"/></svg></button>
       </div>
       <div class="toolbar" role="toolbar" aria-label="Spectral Web options toolbar">
         <select id="fontChooser" title="Font for highlighters">
@@ -629,43 +629,42 @@ class SpectralWebEditorProvider {
         <label><input type="checkbox" id="editableToggle" checked> Editable</label>
         <label><input type="checkbox" id="wrapToggle" checked> Wrap lines</label>
         <label><input type="checkbox" id="caseInsensitive" checked> Ignore Case</label>
-        <button type="button" id="find-replace" title="Find and replace">Find & Replace</button>
-        <button type="button" id="speak-selection" title="Read aloud the selected text">Speak Selection</button>
-        <button type="button" id="stop-speaking" title="Stop reading aloud">Stop Speech</button>
-        <button type="button" data-transform-case="upper" title="Uppercase selection">UC</button>
-        <button type="button" data-transform-case="lower" title="Lowercase selection">LC</button>
-        <button type="button" data-transform-case="title" title="Title-case selection">TC</button>
-        <button type="button" data-transform-case="camel" title="Camel-case selection">camel</button>
-        <button type="button" data-transform-case="snake" title="Snake-case selection">snake</button>
-        <button type="button" data-transform-case="kebab" title="Kebab-case selection">kebab</button>
-        <button type="button" id="increment-integers" title="Increment integers inside regex matches">Incr Int</button>
+        <button type="button" id="find-replace" title="Find and replace" aria-label="Find and replace"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><circle cx="10" cy="10" r="5"/><path d="m14 14 5 5m-4-15h5v5"/></svg></button>
+        <button type="button" id="speak-selection" title="Read aloud the selected text" aria-label="Read aloud the selected text"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><path d="M3 9h4l5-4v14l-5-4H3Zm13 0a5 5 0 0 1 0 6m3-9a9 9 0 0 1 0 12"/></svg></button>
+        <button type="button" id="stop-speaking" title="Stop reading aloud" aria-label="Stop reading aloud"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button>
+        <button type="button" data-transform-case="upper" title="Uppercase selection" aria-label="Uppercase selection"><svg aria-hidden="true" focusable="false" width="20" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><text x="12" y="16" text-anchor="middle" fill="currentColor" stroke="none" font-family="monospace" font-size="13" font-weight="600">AB</text></svg></button>
+        <button type="button" data-transform-case="lower" title="Lowercase selection" aria-label="Lowercase selection"><svg aria-hidden="true" focusable="false" width="20" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><text x="12" y="16" text-anchor="middle" fill="currentColor" stroke="none" font-family="monospace" font-size="13" font-weight="600">ab</text></svg></button>
+        <button type="button" data-transform-case="title" title="Title-case selection" aria-label="Title-case selection"><svg aria-hidden="true" focusable="false" width="20" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><text x="12" y="16" text-anchor="middle" fill="currentColor" stroke="none" font-family="monospace" font-size="13" font-weight="600">Ab</text></svg></button>
+        <button type="button" data-transform-case="camel" title="Camel-case selection" aria-label="Camel-case selection"><svg aria-hidden="true" focusable="false" width="20" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><text x="12" y="16" text-anchor="middle" fill="currentColor" stroke="none" font-family="monospace" font-size="13" font-weight="600">aB</text></svg></button>
+        <button type="button" data-transform-case="snake" title="Snake-case selection" aria-label="Snake-case selection"><svg aria-hidden="true" focusable="false" width="20" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><text x="12" y="16" text-anchor="middle" fill="currentColor" stroke="none" font-family="monospace" font-size="13" font-weight="600">a_b</text></svg></button>
+        <button type="button" data-transform-case="kebab" title="Kebab-case selection" aria-label="Kebab-case selection"><svg aria-hidden="true" focusable="false" width="20" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><text x="12" y="16" text-anchor="middle" fill="currentColor" stroke="none" font-family="monospace" font-size="13" font-weight="600">a-b</text></svg></button>
+        <button type="button" id="increment-integers" title="Increment integers inside regex matches" aria-label="Increment integers inside regex matches"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><path d="M3 12h8m-4-4v8m7-6 4-4v12m-3 0h6"/></svg></button>
         <button type="button" id="word-count-selection" title="Word count for selection">WC</button>
-        <button type="button" id="reflow-selection" title="Reflow selected text to a column width">Reflow</button>
+        <button type="button" id="reflow-selection" title="Reflow selected text to a column width" aria-label="Reflow selected text to a column width"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><path d="M4 6h16M4 10h13a3 3 0 0 1 0 6h-6m3-3-3 3 3 3M4 20h5"/></svg></button>
         <button type="button" id="explain-selection" title="Add explanation around selection">Explain</button>
-        <button type="button" id="reverse-lines" title="Reverse selected lines, or all lines with no selection">Reverse Lines</button>
-        <button type="button" id="toggleCursorModeBtn" title="Add cursors to selection or interactively add cursors">Add n-Cursors</button>
-        <button type="button" id="clear-cursors" title="Clear all cursors">Clear n-Cursors</button>
-        <button type="button" id="enumerate-cursors" title="Insert incrementing labels at cursors">Enum Cursors</button>
-        <button type="button" id="alignWithCursorsBtn" title="Align with cursors">Align /w Cursors</button>
+        <button type="button" id="reverse-lines" title="Reverse selected lines, or all lines with no selection" aria-label="Reverse selected lines, or all lines with no selection"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><path d="M4 6h8M4 12h6m-6 6h8m6-14v16m-3-13 3-3 3 3m-6 10 3 3 3-3"/></svg></button>
+        <button type="button" id="toggleCursorModeBtn" title="Add cursors to selection or interactively add cursors" aria-label="Add cursors to selection or interactively add cursors"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><path d="M3 4h8M7 4v16m-4 0h8m2-8h8m-4-4v8"/></svg></button>
+        <button type="button" id="clear-cursors" title="Clear all cursors" aria-label="Clear all cursors"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><path d="M3 4h8M7 4v16m-4 0h8m3-11 6 6m0-6-6 6"/></svg></button>
+        <button type="button" id="enumerate-cursors" title="Insert incrementing labels at cursors" aria-label="Insert incrementing labels at cursors"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><path d="M3 4h8M7 4v16m-4 0h8m4-11 2-2v10m-2 0h4"/></svg></button>
+        <button type="button" id="alignWithCursorsBtn" title="Align with cursors" aria-label="Align with cursors"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><path d="M4 4v16m4-12h12M8 12h8m-8 4h12"/></svg></button>
         <button type="button" id="sanitize-html" title="Sanitize">Sanitize</button>
-        <button type="button" id="clean-instrumentation" title="Remove mprewriter scope probes">Instr Clean</button>
-        <button type="button" id="help-button" title="Help screen">Help</button>
+        <button type="button" id="help-button" title="Help screen" aria-label="Help screen"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2m0 3h.01"/></svg></button>
       </div>
       <div class="toolbar" role="toolbar" aria-label="Spectral Web regex highlighter toolbar">
         <input type="text" id="searchBox1" data-search-colid="1" placeholder="Enter regex, press enter">
-        <button type="button" data-highlight="#f0f583" data-colid="1" id="hlButton1" class="hlButton" title="Highlight 1">H</button>
+        <button type="button" data-highlight="#f0f583" data-colid="1" id="hlButton1" class="hlButton">H</button>
         <input type="text" id="searchBox2" data-search-colid="2" placeholder="Enter regex, press enter">
-        <button type="button" data-highlight="#fd9f9f" data-colid="2" id="hlButton2" class="hlButton" title="Highlight 2">H</button>
+        <button type="button" data-highlight="#fd9f9f" data-colid="2" id="hlButton2" class="hlButton">H</button>
         <input type="text" id="searchBox3" data-search-colid="3" placeholder="Enter regex, press enter">
-        <button type="button" data-highlight="#aafba2" data-colid="3" id="hlButton3" class="hlButton" title="Highlight 3">H</button>
+        <button type="button" data-highlight="#aafba2" data-colid="3" id="hlButton3" class="hlButton">H</button>
         <input type="text" id="searchBox4" data-search-colid="4" placeholder="Enter regex, press enter">
-        <button type="button" data-highlight="#a5f8f8" data-colid="4" id="hlButton4" class="hlButton" title="Highlight 4">H</button>
+        <button type="button" data-highlight="#a5f8f8" data-colid="4" id="hlButton4" class="hlButton">H</button>
         <input type="text" id="searchBox5" data-search-colid="5" placeholder="Enter regex, press enter">
-        <button type="button" data-highlight="#f997f9" data-colid="5" id="hlButton5" class="hlButton" title="Highlight 5">H</button>
+        <button type="button" data-highlight="#f997f9" data-colid="5" id="hlButton5" class="hlButton">H</button>
         <input type="text" id="searchBox6" data-search-colid="6" placeholder="Enter regex, press enter">
-        <button type="button" data-highlight="#ccddf7" data-colid="6" id="hlButton6" class="hlButton" title="Highlight 6">H</button>
+        <button type="button" data-highlight="#ccddf7" data-colid="6" id="hlButton6" class="hlButton">H</button>
         <input type="text" id="searchBox7" data-search-colid="7" placeholder="Enter regex, press enter">
-        <button type="button" data-highlight="#ffffff" data-colid="7" id="hlButton7" class="hlButton" title="Highlight 7">H</button>
+        <button type="button" data-highlight="#ffffff" data-colid="7" id="hlButton7" class="hlButton">H</button>
         <button type="button" id="multi-regex-highlight" title="Highlight multiple regexes">H*</button>
       </div>
       <div class="toolbar" id="statusBar">

@@ -358,10 +358,6 @@
         sanitizeHtml();
     });
 
-    document.getElementById('clean-instrumentation').addEventListener('click', () => {
-        cleanInstrumentation();
-    });
-
     document.getElementById('multi-regex-highlight').addEventListener('click', () => {
         showMultiRegexHighlightPopup();
     });
@@ -2928,14 +2924,19 @@
         document.body.appendChild(mediaFileInput);
     }
 
-    async function insertSvg(filename) {
+    async function insertSvg(indexOrFilename, indexedFilename) {
         saveEditorRange();
-        if (filename !== undefined) {
+        const hasIndex = arguments.length > 1;
+        const filename = hasIndex ? indexedFilename : indexOrFilename;
+        if (hasIndex || filename !== undefined) {
             if (typeof filename !== 'string' || !filename.trim()) {
                 throw new Error('insertSvg requires a non-empty SVG file path.');
             }
 
-            const range = getInsertionRange() || document.createRange();
+            const range = hasIndex ? rangeFromIndex(indexOrFilename) : getInsertionRange() || document.createRange();
+            if (!range) {
+                throw new Error('Invalid index for insertSvg: ' + indexOrFilename);
+            }
             if (!editor.contains(range.commonAncestorContainer)) {
                 range.selectNodeContents(editor);
                 range.collapse(false);
@@ -3786,6 +3787,7 @@
                 commands: [
                     ['insertSvg()', 'Open an SVG file and insert it inline at the current editor caret.'],
                     ['insertSvg("diagram.svg")', 'Read an SVG file and insert it inline at the current editor caret.'],
+                    ['insertSvg("2.3", "diagram.svg")', 'Read an SVG file and insert it inline at a line.character index.'],
                     ['insertSvgCode("2.3", svgText)', 'Insert inline SVG markup at an explicit index.'],
                     ['insertSvgFile("2.3", "diagram.svg")', 'Read an SVG file through the extension host and insert it at an explicit index.'],
                     ['moveSvg("2.3")', 'Move the SVG containing or nearest the caret to line 2, character offset 3.'],

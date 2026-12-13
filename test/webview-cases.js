@@ -79,6 +79,24 @@
         await tick();
         check(editor.lastChild?.localName === 'svg' && editor.lastChild.previousSibling?.localName === 'b',
             'TCP placeCursorAtEnd appends SVG after the final element');
+        api.setEditorHtml('first<br>beforeafter');
+        getSelection().collapse(editor.firstChild, 0);
+        sendToWebview({ type: 'cmdServerCommand', requestId: 'indexed-svg',
+            command: 'insertSvg("2.6", ' + JSON.stringify(svgPath) + ')' });
+        const indexedRequest = messages.at(-1);
+        check(indexedRequest.type === 'readSvgFile' && indexedRequest.filename === svgPath,
+            'TCP indexed insertSvg forwards the supplied filename');
+        sendToWebview({ type: 'svgFileReadResult', requestId: indexedRequest.requestId, ok: true,
+            text: '<svg xmlns="http://www.w3.org/2000/svg"/>' });
+        await tick();
+        const indexedSvg = editor.querySelector('svg');
+        check(indexedSvg?.previousSibling?.textContent === 'before'
+            && indexedSvg.nextSibling?.textContent === 'after', 'TCP indexed insertSvg uses the index instead of the caret');
+        sendToWebview({ type: 'cmdServerCommand', requestId: 'invalid-svg-index',
+            command: 'insertSvg("invalid", ' + JSON.stringify(svgPath) + ')' });
+        await tick();
+        check(messages.some(message => message.requestId === 'invalid-svg-index' && message.ok === false
+            && message.error.includes('Invalid index')), 'TCP indexed insertSvg reports an invalid index');
         api.setEditorHtml('abcdef');
         const svg = api.insertSvgCode('1.1', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 20"><rect width="30" height="20"/></svg>');
         check(svg?.getBBox().width === 30, 'SVG insertion and geometry');
