@@ -190,10 +190,20 @@
     });
 
     document.getElementById('set-default-font').addEventListener('click', () => {
-        editor.style.fontFamily = '"Courier New", Courier, monospace';
-        editor.style.fontSize = '14px';
-        setStatus('Default editor font restored.');
-        scheduleSend();
+        const font = document.getElementById('fontChooser').value;
+        const size = document.getElementById('sizeChooser').value;
+        if (font === 'No Selection' && size === '0') {
+            setStatus('Choose a font or size, then click DF.');
+            return;
+        }
+
+        if (font !== 'No Selection') {
+            editor.style.fontFamily = font;
+        }
+        if (size !== '0') {
+            editor.style.fontSize = fontSizeFromChooserValue(size);
+        }
+        setStatus('Default editor font updated.');
     });
 
     document.getElementById('first-half-bold').addEventListener('click', () => {
@@ -9702,4 +9712,115 @@
             }
         }
     };
+})();
+
+(() => {
+    const chooser = document.getElementById('fontChooser');
+    const browse = document.getElementById('browse-fonts');
+    const editor = document.getElementById('editor');
+    const picker = document.createElement('dialog');
+    picker.id = 'font-picker';
+    picker.setAttribute('aria-labelledby', 'font-picker-heading');
+    picker.innerHTML = [
+        '<h2 id="font-picker-heading">Choose a font</h2>',
+        '<label for="font-search">Search or enter a font family</label>',
+        '<input id="font-search" type="text" autocomplete="off" autofocus>',
+        '<div class="font-list" role="group" aria-label="Font previews"></div>',
+        '<div class="font-actions">',
+        '<button type="button" class="use-font">Use typed name</button>',
+        '<button type="button" class="load-fonts">Show installed fonts</button>',
+        '<button type="button" class="cancel-font">Cancel</button></div>',
+        '<p role="status"></p>'
+    ].join('');
+    document.body.appendChild(picker);
+
+    const search = picker.querySelector('input');
+    const list = picker.querySelector('.font-list');
+    const load = picker.querySelector('.load-fonts');
+    const status = picker.querySelector('[role="status"]');
+    const families = new Set(Array.from(chooser.options).slice(1).map(option => option.value));
+    let savedRange = null;
+
+    function chooseFont(name) {
+        if (!name) {
+            search.focus();
+            return;
+        }
+        const existing = Array.from(chooser.options).find(option => option.value === name);
+        if (!existing) {
+            chooser.add(new Option(name, name));
+        }
+        families.add(name);
+        chooser.value = name;
+        picker.close();
+        if (savedRange && editor.contains(savedRange.commonAncestorContainer)) {
+            editor.focus();
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(savedRange);
+        }
+        chooser.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    function renderFonts() {
+        const query = search.value.trim().toLocaleLowerCase();
+        const previews = document.createDocumentFragment();
+        const matches = Array.from(families)
+            .filter(name => name.toLocaleLowerCase().includes(query))
+            .sort((first, second) => first.localeCompare(second));
+        for (const name of matches) {
+            const option = document.createElement('button');
+            option.type = 'button';
+            option.textContent = name;
+            const sample = document.createElement('span');
+            sample.className = 'font-sample';
+            sample.setAttribute('aria-hidden', 'true');
+            sample.textContent = 'Aa 0O 1l';
+            sample.style.fontFamily = '"' + CSS.escape(name) + '", sans-serif';
+            option.appendChild(sample);
+            option.addEventListener('click', () => chooseFont(name));
+            previews.appendChild(option);
+        }
+        list.replaceChildren(previews);
+    }
+
+    browse.addEventListener('mousedown', event => event.preventDefault());
+    browse.addEventListener('click', () => {
+        const selection = window.getSelection();
+        const range = selection.rangeCount ? selection.getRangeAt(0) : null;
+        savedRange = range && editor.contains(range.commonAncestorContainer) ? range.cloneRange() : null;
+        search.value = '';
+        status.textContent = '';
+        renderFonts();
+        picker.showModal();
+    });
+    search.addEventListener('input', renderFonts);
+    picker.addEventListener('keydown', event => {
+        event.stopPropagation();
+        if (event.target === search && event.key === 'Enter') {
+            event.preventDefault();
+            chooseFont(search.value.trim());
+        }
+    });
+    picker.querySelector('.use-font').addEventListener('click', () => chooseFont(search.value.trim()));
+    picker.querySelector('.cancel-font').addEventListener('click', () => picker.close());
+    load.addEventListener('click', async () => {
+        if (typeof window.queryLocalFonts !== 'function') {
+            status.textContent = 'Installed-font browsing is unavailable here. Enter a font family by name.';
+            return;
+        }
+        load.disabled = true;
+        try {
+            const localFonts = await window.queryLocalFonts();
+            for (const font of localFonts) {
+                if (font.family) families.add(font.family);
+            }
+            renderFonts();
+            status.textContent = 'Installed font families added.';
+        } catch {
+            status.textContent = 'Installed-font access was unavailable. Enter a font family by name.';
+        } finally {
+            load.disabled = false;
+        }
+    });
 })();

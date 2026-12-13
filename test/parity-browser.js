@@ -91,6 +91,15 @@ async function run() {
                     || editor.innerHTML !== originalMarkup || document.querySelector('#editorBgColor').value !== originalColor) {
                     throw Error('Standalone dark mode changed the stored document or failed to reset the view');
                 }
+                document.querySelector('#browse-fonts').click();
+                const fontPicker = document.querySelector('#font-picker');
+                const fontSearch = fontPicker.querySelector('input');
+                if (!fontPicker.open || !fontPicker.querySelector('.font-sample')) throw Error('Standalone font previews missing');
+                fontSearch.value = 'Spectral Typed Font';
+                fontPicker.querySelector('.use-font').click();
+                if (fontPicker.open || document.querySelector('#fontChooser').value !== 'Spectral Typed Font') {
+                    throw Error('Standalone font picker did not accept a typed family');
+                }
                 output.textContent = 'PASS: standalone companion, note, and placeCursorAtEnd command';
             } catch (err) { output.textContent = 'FAIL: ' + err.message; }
         };

@@ -933,3 +933,33 @@ abbrev {
     gap: 8px;
     justify-content: flex-end;
 }
+
+#font-picker {
+    box-sizing: border-box;
+    width: min(42rem, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
+    padding: 1.25rem;
+    border: 1px solid #a2a9b2;
+    border-radius: 8px;
+    background: #fafbfc;
+    color: #19232e;
+    font: 14px system-ui, sans-serif;
+}
+#font-picker::backdrop { background: rgb(0 0 0 / 40%); }
+#font-picker h2 { margin: 0 0 .75rem; font-size: 1.2rem; }
+#font-picker input { box-sizing: border-box; width: 100%; margin: .25rem 0; }
+#font-picker .font-list { max-height: 45vh; overflow: auto; margin: .75rem 0; }
+#font-picker .font-list button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+    width: 100%;
+    height: auto;
+    min-height: 32px;
+    padding: .35rem .6rem;
+    text-align: left;
+}
+#font-picker .font-sample { font-size: 1.15rem; white-space: nowrap; }
+#font-picker .font-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+#font-picker button:focus-visible { outline: 2px solid #275e99; outline-offset: -2px; }

@@ -31,6 +31,39 @@
             + '<span style="background-color:rgb(240,160,80)">x = 1;</span>'
             + '<svg xmlns="http://www.w3.org/2000/svg"><text><tspan data-spectral-svg-hl="1" stroke="#ffaabb">label</tspan></text></svg>'
             + '<img alt="photo">');
+        $('browse-fonts').click();
+        const fontPicker = $('font-picker');
+        const fontSearch = $('font-search');
+        window.queryLocalFonts = async () => [{ family: 'Spectral Test Mono' }, { family: 'Spectral Test Mono' }];
+        fontPicker.querySelector('.load-fonts').click();
+        await tick();
+        fontSearch.value = 'spectral test';
+        fontSearch.dispatchEvent(new Event('input'));
+        const previews = fontPicker.querySelectorAll('.font-list button');
+        check(fontPicker.open && previews.length === 1 && previews[0].textContent.includes('Spectral Test Mono'),
+            'Fonts picker loads unique installed families and filters live previews');
+        previews[0].click();
+        check(!fontPicker.open && $('fontChooser').value === 'Spectral Test Mono',
+            'Fonts picker selects a locally listed family in the toolbar');
+        $('fontChooser').value = 'No Selection';
+        delete window.queryLocalFonts;
+        const fontChooser = $('fontChooser');
+        const sizeChooser = $('sizeChooser');
+        const fontButton = $('set-default-font');
+        const initialSize = getComputedStyle(editor).fontSize;
+        const fontTestMarkup = editor.innerHTML;
+        fontChooser.value = 'Verdana';
+        fontButton.click();
+        check(getComputedStyle(editor.firstElementChild).fontFamily === 'Verdana'
+            && getComputedStyle(editor).fontSize === initialSize, 'DF applies the selected font to unstyled text');
+        fontChooser.value = 'No Selection';
+        sizeChooser.value = '5';
+        fontButton.click();
+        check(editor.style.fontSize === 'x-large' && getComputedStyle(editor).fontFamily === 'Verdana'
+            && editor.innerHTML === fontTestMarkup, 'DF applies size independently and preserves rich markup');
+        sizeChooser.value = '0';
+        editor.style.removeProperty('font-family');
+        editor.style.removeProperty('font-size');
         const darkToggle = $('toggle-dark-mode');
         const lightMarkup = api.getEditorHtml();
         const customSwatch = $('hlButton1');

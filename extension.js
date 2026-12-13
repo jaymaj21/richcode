@@ -599,7 +599,7 @@ class SpectralWebEditorProvider {
         <button type="button" id="insert-media-file" title="Embed an image, audio, or video file">+ Media</button>
         <button type="button" id="insert-svg-file" title="Insert an editable inline SVG file">+ SVG</button>
         <input type="color" id="editorBgColor" title="Editor Background Color" value="#ffffff">
-        <button type="button" id="set-default-font" title="Set default font and size">DF</button>
+        <button type="button" id="set-default-font" title="Apply the chosen font and size as editor defaults">DF</button>
         <button type="button" id="copy-editor" title="Copy editor content to clipboard" aria-label="Copy editor content to clipboard"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button>
         <button type="button" id="insert-html" title="Insert literal HTML or convert selected text to HTML">HTML</button>
         <button type="button" id="render-markdown" title="Render editor Markdown to HTML">Render MD</button>
@@ -618,7 +618,35 @@ class SpectralWebEditorProvider {
           <option value="Courier New">Courier New</option>
           <option value="OpenDyslexic">OpenDyslexic</option>
           <option value="OpenDyslexicMono">OpenDyslexicMono</option>
+            <option value="Aptos">Aptos</option>
+            <option value="Atkinson Hyperlegible">Atkinson Hyperlegible</option>
+            <option value="Bahnschrift">Bahnschrift</option>
+            <option value="Calibri">Calibri</option>
+            <option value="Cambria">Cambria</option>
+            <option value="Cascadia Code">Cascadia Code</option>
+            <option value="Cascadia Mono">Cascadia Mono</option>
+            <option value="Comic Sans MS">Comic Sans MS</option>
+            <option value="Consolas">Consolas</option>
+            <option value="DejaVu Sans">DejaVu Sans</option>
+            <option value="DejaVu Sans Mono">DejaVu Sans Mono</option>
+            <option value="Fira Code">Fira Code</option>
+            <option value="Georgia">Georgia</option>
+            <option value="Helvetica">Helvetica</option>
+            <option value="IBM Plex Mono">IBM Plex Mono</option>
+            <option value="Inter">Inter</option>
+            <option value="JetBrains Mono">JetBrains Mono</option>
+            <option value="Liberation Mono">Liberation Mono</option>
+            <option value="Menlo">Menlo</option>
+            <option value="Monaco">Monaco</option>
+            <option value="Noto Sans">Noto Sans</option>
+            <option value="Roboto">Roboto</option>
+            <option value="Segoe UI">Segoe UI</option>
+            <option value="Source Code Pro">Source Code Pro</option>
+            <option value="Tahoma">Tahoma</option>
+            <option value="Trebuchet MS">Trebuchet MS</option>
+            <option value="Ubuntu Mono">Ubuntu Mono</option>
         </select>
+        <button type="button" id="browse-fonts" aria-haspopup="dialog" title="Browse fonts with previews">Fonts…</button>
         <select id="sizeChooser" title="Font size for highlighters">
           <option value="0" selected>No Size Selection</option>
           <option value="1">Small</option>
