@@ -61,6 +61,18 @@ async function run() {
             output.id = 'test-result';
             document.body.append(output);
             try {
+                const editor = document.querySelector('#editor');
+                const defaultStyle = getComputedStyle(editor);
+                if (defaultStyle.backgroundColor !== 'rgb(227, 227, 227)'
+                    || !defaultStyle.fontFamily.startsWith('Consolas') || defaultStyle.fontSize !== '16px'
+                    || document.querySelector('#editorBgColor').value !== '#e3e3e3') {
+                    throw Error('Standalone editor defaults did not match light gray and Normal Consolas');
+                }
+                const chrome = [document.body, ...document.querySelectorAll('#top_toolbars .toolbar'),
+                    document.querySelector('#statusText'), document.querySelector('#hlButton7')];
+                if (chrome.some(node => getComputedStyle(node).backgroundColor !== 'rgb(227, 227, 227)')) {
+                    throw Error('Standalone editor chrome did not use the editor background');
+                }
                 const data = new DataTransfer();
                 data.items.add(new File([saved], 'fixture.java.html', { type: 'text/html' }));
                 const input = document.querySelector('#fileLoader');
@@ -70,7 +82,6 @@ async function run() {
                     await new Promise(done => setTimeout(done, 10));
                 document.querySelector('#editor .note-button').click();
                 if (document.querySelector('#popupTextarea').value !== 'note') throw Error('Note did not reopen');
-                const editor = document.querySelector('#editor');
                 const selection = window.getSelection();
                 selection.collapse(editor, 0);
                 evaluateJsCommand('placeCursorAtEnd()');

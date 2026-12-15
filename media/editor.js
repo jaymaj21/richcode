@@ -179,7 +179,7 @@
 
     document.getElementById('editableToggle').addEventListener('change', event => {
         editor.contentEditable = event.target.checked ? 'true' : 'false';
-        editor.style.backgroundColor = event.target.checked ? document.getElementById('editorBgColor').value : '#fafafa';
+        editor.style.backgroundColor = event.target.checked ? document.getElementById('editorBgColor').value : 'var(--spectral-background)';
         setStatus(event.target.checked ? 'Editor is editable.' : 'Editor is read-only.');
     });
 
@@ -5513,7 +5513,7 @@
             3: '#aafba2',
             4: '#a5f8f8',
             5: '#f997f9',
-            7: '#ffffff'
+            7: '#e3e3e3'
         };
         if (/^\d+$/.test(spec)) {
             const n = Number.parseInt(spec, 10);
@@ -9347,7 +9347,7 @@
             4: '#a5f8f8',
             5: '#f997f9',
             6: '#ccddf7',
-            7: '#ffffff'
+            7: '#e3e3e3'
         };
         return document.getElementById('hlButton' + colid)?.dataset.highlight || colors[colid] || randomHilightColor();
     }

@@ -13,9 +13,17 @@
         const api = window.Spectral;
         const editor = api.editor;
         const toolbar = $('top_toolbars');
+        check(getComputedStyle(editor).backgroundColor === 'rgb(227, 227, 227)'
+            && getComputedStyle(editor).fontFamily.startsWith('Consolas')
+            && getComputedStyle(editor).fontSize === '16px'
+            && $('editorBgColor').value === '#e3e3e3', 'Editor starts with the gray background and Normal Consolas');
         check(getComputedStyle(toolbar).display === 'none', 'toolbar hidden on load');
         key(editor, 'b', { ctrlKey: true });
         check(getComputedStyle(toolbar).display !== 'none', 'Ctrl+B opens toolbar');
+        const chrome = [document.body, toolbar.querySelector('.toolbar'), $('set-default-font'),
+            toolbar.querySelector('.toolbar-menu-panel'), $('statusText'), $('hlButton7')];
+        check(chrome.every(node => getComputedStyle(node).backgroundColor === 'rgb(227, 227, 227)'),
+            'Editor chrome uses the same gray as the editor');
         editor.querySelector('.note-button').click();
         check($('popupTextarea').value === 'note', 'reopened companion note');
         const command = async expression => {
@@ -70,7 +78,8 @@
         customSwatch.style.backgroundColor = '#f0a050';
         const rootFilter = () => getComputedStyle(document.documentElement).filter;
         darkToggle.click();
-        check(darkToggle.getAttribute('aria-pressed') === 'true' && rootFilter() === 'invert(1)',
+        check(darkToggle.getAttribute('aria-pressed') === 'true' && rootFilter() === 'invert(1)'
+            && getComputedStyle(document.documentElement).backgroundColor === 'rgb(227, 227, 227)',
             'Dark mode inverts the view including CSS, custom and SVG highlights');
         check(getComputedStyle(editor.querySelector('img')).filter === 'invert(1)'
             && getComputedStyle(editor.querySelector('svg')).filter === 'none',

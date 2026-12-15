@@ -598,7 +598,7 @@ class SpectralWebEditorProvider {
         <button type="button" id="scale-images" title="Scale selected or nearest image by percent" aria-label="Scale selected or nearest image by percent"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5M9 15l6-6m-4 0h4v4"/></svg></button>
         <button type="button" id="insert-media-file" title="Embed an image, audio, or video file">+ Media</button>
         <button type="button" id="insert-svg-file" title="Insert an editable inline SVG file">+ SVG</button>
-        <input type="color" id="editorBgColor" title="Editor Background Color" value="#ffffff">
+        <input type="color" id="editorBgColor" title="Editor Background Color" value="#e3e3e3">
         <button type="button" id="set-default-font" title="Apply the chosen font and size as editor defaults">DF</button>
         <button type="button" id="copy-editor" title="Copy editor content to clipboard" aria-label="Copy editor content to clipboard"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button>
         <button type="button" id="insert-html" title="Insert literal HTML or convert selected text to HTML">HTML</button>
@@ -693,7 +693,7 @@ class SpectralWebEditorProvider {
         <input type="text" id="searchBox6" data-search-colid="6" placeholder="Enter regex, press enter">
         <button type="button" data-highlight="#ccddf7" data-colid="6" id="hlButton6" class="hlButton">H</button>
         <input type="text" id="searchBox7" data-search-colid="7" placeholder="Enter regex, press enter">
-        <button type="button" data-highlight="#ffffff" data-colid="7" id="hlButton7" class="hlButton">H</button>
+        <button type="button" data-highlight="#e3e3e3" data-colid="7" id="hlButton7" class="hlButton">H</button>
         <button type="button" id="multi-regex-highlight" title="Highlight multiple regexes">H*</button>
       </div>
       <div class="toolbar" id="statusBar">
@@ -814,8 +814,8 @@ ${editorHtml}
 
 function spectralInlineStyle() {
     return `<style id="inline-style">
-body { font-family: Arial, sans-serif; margin: 20px; background: #ffffff; color: #111111; }
-.editor { font-family: "Courier New", Courier, monospace; border: 1px solid #ccc; min-height: 600px; padding: 10px; margin-top: 5px; outline: none; width: 100%; box-sizing: border-box; overflow: auto; white-space: pre-wrap; word-break: break-word; overflow-wrap: break-word; background: #ffffff; color: #111111; }
+body { font-family: Arial, sans-serif; margin: 20px; background: #e3e3e3; color: #111111; }
+.editor { font-family: Consolas, "Courier New", monospace; font-size: medium; border: 1px solid #ccc; min-height: 600px; padding: 10px; margin-top: 5px; outline: none; width: 100%; box-sizing: border-box; overflow: auto; white-space: pre-wrap; word-break: break-word; overflow-wrap: break-word; background: #e3e3e3; color: #111111; }
 abbrev { text-decoration: underline dotted #888; text-underline-offset: 2px; cursor: help; }
 .line-number { font-family: monospace; color: #777; margin-right: 0.5em; user-select: none; }
 .image-button-reveal { display: inline-block; padding: 2px 6px; margin: 0 2px; border: 1px solid #888; border-radius: 4px; background: #eee; color: #111; cursor: pointer; font: 12px/1 Arial, sans-serif; }
@@ -828,7 +828,7 @@ video { max-width: 100%; background: #000; }
 .highlight4 { background-color: #a5f8f8; }
 .highlight5 { background-color: #f997f9; }
 .highlight6 { background-color: #ccddf7; }
-.highlight7 { background-color: #ffffff; }
+.highlight7 { background-color: #e3e3e3; }
 .spectral-attachment { color: blue; text-decoration: underline; cursor: pointer; }
 #textPopup { display: none; position: fixed; top: 15%; left: 50%; transform: translateX(-50%); width: min(760px, calc(100vw - 32px)); background: #fffef8; color: #111111; border: 1px solid #777; box-shadow: 0 2px 18px rgba(0,0,0,0.35); padding: 10px; z-index: 10; }
 #popupTextarea { box-sizing: border-box; width: 100%; height: 260px; resize: vertical; margin-bottom: 8px; font-family: "Courier New", Courier, monospace; }
