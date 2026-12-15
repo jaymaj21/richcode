@@ -90,6 +90,58 @@
         getSelection().selectAllChildren(editor);
         await command('reflow(6)');
         check(editor.textContent.includes('\n') && editor.textContent.endsWith('five'), 'selected JS Cmd reflow');
+        const slash = String.fromCharCode(92);
+        const quoteCases = [
+            { delimiter: '"', inside: 'a' + slash + '"b' + slash.repeat(2) },
+            { delimiter: "'", inside: 'a' + slash.repeat(3) + "'b" + slash.repeat(2) }
+        ];
+        for (const { delimiter, inside } of quoteCases) {
+            for (const fromRight of [false, true]) {
+                editor.replaceChildren(
+                    document.createTextNode('prefix '),
+                    document.createElement('b'),
+                    document.createTextNode(inside),
+                    document.createElement('i'),
+                    document.createTextNode(' suffix')
+                );
+                editor.children[0].textContent = delimiter;
+                editor.children[1].textContent = delimiter;
+                const quoteNode = editor.children[fromRight ? 1 : 0].firstChild;
+                editor.focus();
+                getSelection().collapse(quoteNode, fromRight ? 1 : 0);
+                key(editor, 'm', { ctrlKey: true, altKey: true });
+                check(getSelection().toString() === inside
+                    && Array.from(editor.querySelectorAll('.highlight')).map(span => span.textContent).join('') === delimiter.repeat(2),
+                    'Ctrl+Alt+M matches ' + delimiter + ' from ' + (fromRight ? 'the right' : 'the left') + ' across formatted nodes');
+            }
+        }
+        editor.textContent = slash + '"unclosed';
+        getSelection().collapse(editor.firstChild, 1);
+        key(editor, 'm', { ctrlKey: true, altKey: true });
+        check(!editor.querySelector('.highlight') && getSelection().isCollapsed, 'Escaped quote at the caret is ignored');
+        editor.textContent = '(a(b)c)';
+        getSelection().collapse(editor.firstChild, 0);
+        key(editor, 'm', { ctrlKey: true, altKey: true });
+        check(getSelection().toString() === 'a(b)c', 'Ctrl+Alt+M still matches nested brackets');
+        const enclosureMarkup = '{<b>{</b>done} <i>{</i>here}}';
+        api.setEditorHtml(enclosureMarkup);
+        editor.focus();
+        getSelection().collapse(editor.querySelector('i').nextSibling, 4);
+        const enclosureOffset = () => {
+            const before = document.createRange();
+            before.selectNodeContents(editor);
+            const caret = getSelection();
+            before.setEnd(caret.anchorNode, caret.anchorOffset);
+            return before.toString().length;
+        };
+        for (const expected of [8, 0, 0]) {
+            key(editor, 'b', { ctrlKey: true, altKey: true });
+            check(getSelection().isCollapsed && enclosureOffset() === expected
+                && getComputedStyle(toolbar).display !== 'none', 'Ctrl+Alt+B navigates outward without toggling the toolbar');
+        }
+        check(editor.querySelectorAll('.highlight').length === 2
+            && editor.querySelector('i .highlight')?.textContent === '{',
+            'Ctrl+Alt+B marks opening braces and skips completed siblings');
         api.setEditorHtml('al<b>pha</b> and beta');
         api.hl('alpha', 1);
         check(editor.querySelectorAll('.highlight1').length === 2 && editor.textContent === 'alpha and beta',

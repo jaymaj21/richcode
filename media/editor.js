@@ -444,8 +444,12 @@
         } else if (event.ctrlKey && event.altKey && event.key.toLowerCase() === 'd') {
             event.preventDefault();
             deleteCursorLines();
+        } else if (event.ctrlKey && event.altKey && event.key.toLowerCase() === 'b') {
+            event.preventDefault();
+            goToOuterBraceStart();
         } else if (event.ctrlKey && event.altKey && event.key.toLowerCase() === 'm') {
             event.preventDefault();
+            saveEditorRange();
             matchAndHighlightBrackets();
         } else if (event.ctrlKey && event.altKey && event.key.toLowerCase() === 'c') {
             event.preventDefault();
@@ -3872,7 +3876,8 @@
             'Ctrl+Alt+S        Save local snapshot',
             'Ctrl+Alt+z/y      Undo/redo local snapshot',
             'Ctrl+Alt+c        Clear temporary highlights',
-            'Ctrl+Alt+m        Match brackets',
+            'Ctrl+Alt+b        Move to the nearest enclosing opening brace',
+            'Ctrl+Alt+m        Match brackets and quotes',
             'Ctrl+Alt+l        Record webcam video into the editor',
             'Ctrl+Alt+n        Toggle transient line numbers',
             'Ctrl+Alt+P        Iconize selected images',
@@ -5799,6 +5804,66 @@
         scheduleSend();
     }
 
+    function findOuterBraceStart(text, caret) {
+        let depth = 0;
+        for (let index = caret - 1; index >= 0; index--) {
+            if (text[index] === '}') {
+                depth++;
+            } else if (text[index] === '{') {
+                if (depth === 0) return index;
+                depth--;
+            }
+        }
+        return -1;
+    }
+
+    function goToOuterBraceStart() {
+        saveEditorRange();
+        if (!savedEditorRange || !editor.contains(savedEditorRange.startContainer)) return;
+
+        const caret = getTextOffsetForRangePoint(savedEditorRange.startContainer, savedEditorRange.startOffset);
+        const offset = findOuterBraceStart(editor.textContent, caret);
+        if (offset < 0) return;
+
+        const highlight = highlightCharacterAtOffset(offset, randomHilightColor());
+        selectFlatTextRange(offset, offset);
+        highlight?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        scheduleSend();
+    }
+
+    function findDelimiterMatch(text, caret) {
+        const brackets = { '(': ')', '[': ']', '{': '}', ')': '(', ']': '[', '}': '{' };
+        const isQuote = char => char === '"' || char === "'";
+        const isUnescapedQuote = (char, offset) => {
+            if (!isQuote(char)) return false;
+            let index = offset;
+            while (index > 0 && text[index - 1] === '\\') index--;
+            return (offset - index) % 2 === 0;
+        };
+        const isDelimiter = offset => brackets[text[offset]] || isUnescapedQuote(text[offset], offset);
+        const start = isDelimiter(caret) ? caret : caret - 1;
+        if (!isDelimiter(start)) return null;
+
+        const char = text[start];
+        const quote = isQuote(char);
+        const partner = quote ? char : brackets[char];
+        const forward = quote ? start === caret : '([{'.includes(char);
+        const step = forward ? 1 : -1;
+        let depth = 0;
+        for (let index = start + step; index >= 0 && index < text.length; index += step) {
+            const current = text[index];
+            if (quote) {
+                if (current === char && isUnescapedQuote(current, index)) return { start, end: index };
+            } else if (current === char) {
+                depth++;
+            } else if (current === partner) {
+                if (depth === 0) return { start, end: index };
+                depth--;
+            }
+        }
+        return null;
+    }
+
     function matchAndHighlightBrackets() {
         if (!savedEditorRange || !editor.contains(savedEditorRange.commonAncestorContainer)) {
             setStatus('No saved cursor position for bracket matching.');
@@ -5812,73 +5877,19 @@
             return;
         }
 
-        const brackets = {
-            '(': ')',
-            '[': ']',
-            '{': '}',
-            ')': '(',
-            ']': '[',
-            '}': '{'
-        };
-        const openSet = new Set(['(', '[', '{']);
-        const closeSet = new Set([')', ']', '}']);
-
-        let startOffset = cursorOffset;
-        let char = text.charAt(startOffset);
-        if (!brackets[char] && cursorOffset > 0) {
-            startOffset = cursorOffset - 1;
-            char = text.charAt(startOffset);
-        }
-        if (!brackets[char]) {
-            setStatus('No bracket at cursor.');
+        const match = findDelimiterMatch(text, cursorOffset);
+        if (!match) {
+            setStatus('No matching bracket or quote at the cursor.');
             return;
         }
-
-        const matchChar = brackets[char];
-        const isOpening = openSet.has(char);
-        const isClosing = closeSet.has(char);
-        let depth = 0;
-        let matchOffset = -1;
-
-        if (isOpening) {
-            for (let index = startOffset + 1; index < text.length; index += 1) {
-                const current = text.charAt(index);
-                if (current === char) {
-                    depth += 1;
-                } else if (current === matchChar) {
-                    if (depth === 0) {
-                        matchOffset = index;
-                        break;
-                    }
-                    depth -= 1;
-                }
-            }
-        } else if (isClosing) {
-            for (let index = startOffset - 1; index >= 0; index -= 1) {
-                const current = text.charAt(index);
-                if (current === char) {
-                    depth += 1;
-                } else if (current === matchChar) {
-                    if (depth === 0) {
-                        matchOffset = index;
-                        break;
-                    }
-                    depth -= 1;
-                }
-            }
-        }
-
-        if (matchOffset === -1) {
-            setStatus(`No matching bracket found for ${char}.`);
-            return;
-        }
+        const { start: startOffset, end: matchOffset } = match;
 
         const color = randomHilightColor();
         [startOffset, matchOffset].sort((a, b) => b - a).forEach(offset => {
             highlightCharacterAtOffset(offset, color);
         });
         selectFlatTextRange(Math.min(startOffset, matchOffset) + 1, Math.max(startOffset, matchOffset));
-        setStatus(`Matched ${char} with ${matchChar}.`);
+        setStatus(`Matched ${text[startOffset]} with ${text[matchOffset]}.`);
         scheduleSend();
     }
 
@@ -5897,7 +5908,7 @@
     }
 
     function highlightCharacterAtOffset(offset, color) {
-        const position = getTextPositionForOffset(offset);
+        const position = getTextPositionForOffset(offset, true);
         if (!position || position.node.nodeType !== Node.TEXT_NODE || position.offset >= position.node.textContent.length) {
             return;
         }
@@ -5909,6 +5920,7 @@
         span.className = 'highlight';
         span.style.backgroundColor = color;
         range.surroundContents(span);
+        return span;
     }
 
     function getPreviousTextNode(node) {
@@ -6004,14 +6016,14 @@
         return -1;
     }
 
-    function getTextPositionForOffset(targetOffset) {
+    function getTextPositionForOffset(targetOffset, preferNext = false) {
         const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT, null);
         let total = 0;
         let last = null;
         let node = walker.nextNode();
         while (node) {
             const length = node.textContent.length;
-            if (targetOffset <= total + length) {
+            if (targetOffset < total + length || (!preferNext && targetOffset === total + length)) {
                 return { node, offset: Math.max(0, Math.min(targetOffset - total, length)) };
             }
             total += length;

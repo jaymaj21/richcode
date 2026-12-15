@@ -100,7 +100,37 @@ async function run() {
                 if (fontPicker.open || document.querySelector('#fontChooser').value !== 'Spectral Typed Font') {
                     throw Error('Standalone font picker did not accept a typed family');
                 }
-                output.textContent = 'PASS: standalone companion, note, and placeCursorAtEnd command';
+                const slash = String.fromCharCode(92);
+                const inside = 'a' + slash + "'b" + slash.repeat(2);
+                for (const fromRight of [false, true]) {
+                    editor.textContent = "'" + inside + "'";
+                    editor.focus();
+                    selection.collapse(editor.firstChild, fromRight ? editor.textContent.length : 0);
+                    editor.dispatchEvent(new KeyboardEvent('keydown', {
+                        key: 'm', ctrlKey: true, altKey: true, bubbles: true, cancelable: true
+                    }));
+                    if (selection.toString() !== inside || editor.querySelectorAll('.highlight').length !== 2) {
+                        throw Error('Standalone quote matching failed');
+                    }
+                }
+                editor.innerHTML = '{<b>{</b>done} <i>{</i>here}}';
+                editor.focus();
+                selection.collapse(editor.querySelector('i').nextSibling, 4);
+                for (const expected of [8, 0]) {
+                    editor.dispatchEvent(new KeyboardEvent('keydown', {
+                        key: 'b', ctrlKey: true, altKey: true, bubbles: true, cancelable: true
+                    }));
+                    const before = document.createRange();
+                    before.selectNodeContents(editor);
+                    before.setEnd(selection.anchorNode, selection.anchorOffset);
+                    if (!selection.isCollapsed || before.toString().length !== expected) {
+                        throw Error('Standalone outer-brace navigation failed');
+                    }
+                }
+                if (editor.querySelectorAll('.highlight').length !== 2) {
+                    throw Error('Standalone outer-brace highlights missing');
+                }
+                output.textContent = 'PASS: standalone companion, note, caret, escaped quote matching, and outer-brace navigation';
             } catch (err) { output.textContent = 'FAIL: ' + err.message; }
         };
         await exercise('standalone', source.replace(/<\/body>(?=\s*<\/html>\s*$)/, () => '<script>(' + runStandalone.toString() + ')('
