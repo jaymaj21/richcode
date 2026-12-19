@@ -5,6 +5,21 @@
     const statusText = document.getElementById('statusText');
     const stateEl = document.getElementById('spectralweb-state');
     const initialState = JSON.parse(stateEl.textContent || '{}');
+    const commandCatalog = createCommandCatalog(window, () => {
+        const entries = new Map();
+        // Functions live in this IIFE, rather than on window as in standalone.
+        for (const name of initialState.editorFunctionNames || []) {
+            try {
+                const fn = eval(name);
+                if (typeof fn === 'function') entries.set(name, { name, path: name, fn });
+            } catch { /* Ignore declarations in other lexical scopes. */ }
+        }
+        for (const [name, fn] of Object.entries(getCommandAliases())) {
+            if (!entries.has(name)) entries.set(name, { name, path: name, fn });
+        }
+        for (const [name, fn] of pluginCommands) entries.set(name, { name, path: name, fn });
+        return entries;
+    });
 
     let sendTimer = null;
     let savedEditorRange = null;
@@ -66,6 +81,7 @@
     const pendingFileContentReads = new Map();
     const pendingPlantUmlRenders = new Map();
     const pendingCmdServerControls = new Map();
+    const pendingDocumentSaves = new Map();
     let jsCommandHistoryIndex = -1;
 
     editor.innerHTML = initialState.initialEditorHtml || '';
@@ -74,11 +90,14 @@
     setStatus(`${initialState.sourceFileName || 'source'} -> ${initialState.richLayerFileName || 'rich layer'}`);
 
     document.querySelectorAll('[data-command]').forEach(button => {
+        button.setAttribute('aria-pressed', 'false');
         button.addEventListener('click', () => {
             editor.focus();
             document.execCommand(button.dataset.command, false, null);
             const emphasis = { bold: ['fontWeight', 'bold'], italic: ['fontStyle', 'italic'], underline: ['textDecoration', 'underline'] }[button.dataset.command];
-            if (emphasis) highlightEmphasis[emphasis[0]] = document.queryCommandState(button.dataset.command) ? emphasis[1] : '';
+            const active = document.queryCommandState(button.dataset.command);
+            button.setAttribute('aria-pressed', String(active));
+            if (emphasis) highlightEmphasis[emphasis[0]] = active ? emphasis[1] : '';
             scheduleSend();
         });
     });
@@ -567,6 +586,13 @@
             handleCmdServerControlResult(message);
         } else if (message.type === 'cmdServerCommand') {
             executeCmdServerCommand(message);
+        } else if (message.type === 'saveAllResult') {
+            const pending = pendingDocumentSaves.get(message.requestId);
+            if (!pending) return;
+            pendingDocumentSaves.delete(message.requestId);
+            window.clearTimeout(pending.timeout);
+            if (message.ok) pending.resolve(message.result);
+            else pending.reject(new Error(message.error || 'Document save failed.'));
         }
     });
 
@@ -671,6 +697,67 @@
         }
     }
 
+    function createCommandCatalog(root, getApplicationEntries) {
+        function collect(maxDepth = 1, withApplication = true) {
+            const entries = new Map();
+            const seen = new Set();
+            function walk(object, prefix, depth) {
+                if (!object || seen.has(object) || depth > maxDepth) return;
+                seen.add(object);
+                let keys;
+                try { keys = Object.getOwnPropertyNames(object); } catch { return; }
+                for (const key of keys) {
+                    if (['arguments', 'caller', '__cmdBaselineSnapshot__'].includes(key)) continue;
+                    let value;
+                    try { value = object[key]; } catch { continue; }
+                    const path = prefix ? `${prefix}.${key}` : key;
+                    if (typeof value === 'function') entries.set(path, { name: key, path, fn: value });
+                    else if (value && typeof value === 'object' && depth < maxDepth
+                        && !['Math', 'JSON', 'Intl', 'Atomics', 'Reflect'].includes(key)) walk(value, path, depth + 1);
+                }
+            }
+            walk(root, '', 0);
+            if (withApplication) {
+                for (const [path, entry] of getApplicationEntries()) entries.set(path, entry);
+            }
+            return entries;
+        }
+        let baseline = new Set(collect(1, false).keys());
+        return {
+            resetCommandBaseline(maxDepth = 1) {
+                baseline = new Set(collect(maxDepth).keys());
+                return baseline.size;
+            },
+            commands(substring = '', { includeBuiltIns = true, maxDepth = 1, format = 'names' } = {}) {
+                const needle = String(substring).toLowerCase();
+                const results = [];
+                for (const [path, entry] of collect(maxDepth)) {
+                    if (['commands', 'resetCommandBaseline'].includes(path)) continue;
+                    if (!entry.name.toLowerCase().includes(needle) && !path.toLowerCase().includes(needle)) continue;
+                    const isBuiltIn = baseline.has(path);
+                    if (!includeBuiltIns && isBuiltIn) continue;
+                    const source = isBuiltIn ? 'built-in' : 'added';
+                    results.push(format === 'entries' ? { ...entry, source }
+                        : format === 'tagged' ? `${path} [${source}]` : path);
+                }
+                return results.sort((a, b) => (typeof a === 'string' ? a : a.path)
+                    .localeCompare(typeof b === 'string' ? b : b.path));
+            }
+        };
+    }
+
+    function commands(substring = '', options = {}) {
+        return commandCatalog.commands(substring, options);
+    }
+
+    function resetCommandBaseline(maxDepth = 1) {
+        return commandCatalog.resetCommandBaseline(maxDepth);
+    }
+
+    function snippetToGetGithubDiffContent() {
+        return 'copy(document.getElementById("diff-content-parent").outerHTML)';
+    }
+
     async function runJsCommand(rawCommand) {
         const command = String(rawCommand || '').trim();
         if (!command) {
@@ -733,17 +820,8 @@
         return scrollEditorToEdge('top');
     }
 
-    async function evaluateJsCommand(command) {
-        const normalizedCommand = command.replace(/\(\s*\)$/, '');
-        const lineShortcut = parseLineCommand(command);
-        if (lineShortcut) {
-            if (lineShortcut.name === 'yy') return yankLinesFromCaret(lineShortcut.count);
-            if (lineShortcut.name === 'dd') return deleteYankLinesFromCaret(lineShortcut.count);
-            if (lineShortcut.name === 'py') return pasteClipboardAfterCurrentLine();
-            if (lineShortcut.name === 'yp') return yankPasteCurrentLine(lineShortcut.count);
-        }
-
-        const aliases = {
+    function getCommandAliases() {
+        return {
             uc: () => transformSelectedText('upper'),
             lc: () => transformSelectedText('lower'),
             tc: () => transformSelectedText('title'),
@@ -788,6 +866,20 @@
             block_color: () => block_color(),
             nested_block_color: () => nested_block_color()
         };
+    }
+
+    async function evaluateJsCommand(command, { remote = false } = {}) {
+        const normalizedCommand = command.replace(/\(\s*\)$/, '');
+        const lineShortcut = parseLineCommand(command);
+        if (lineShortcut) {
+            if (lineShortcut.name === 'yy') return yankLinesFromCaret(lineShortcut.count);
+            if (lineShortcut.name === 'dd') return deleteYankLinesFromCaret(lineShortcut.count);
+            if (lineShortcut.name === 'py') return pasteClipboardAfterCurrentLine();
+            if (lineShortcut.name === 'yp') return yankPasteCurrentLine(lineShortcut.count);
+        }
+
+        const aliases = getCommandAliases();
+        if (remote) aliases.save = saveDocument;
         if (Object.prototype.hasOwnProperty.call(aliases, normalizedCommand)) {
             return aliases[normalizedCommand]();
         }
@@ -804,7 +896,13 @@
             toEval += '()';
         }
         if (/\bawait\b/.test(toEval)) {
-            return eval(`(async () => (${toEval}))()`);
+            let asyncCommand;
+            try { asyncCommand = eval(`(async () => (${toEval}))`); }
+            catch (error) {
+                if (!(error instanceof SyntaxError)) throw error;
+                asyncCommand = eval(`(async () => { ${toEval} })`);
+            }
+            return asyncCommand();
         }
         return eval(toEval);
     }
@@ -1322,6 +1420,7 @@
         if (!command) {
             return;
         }
+        document.querySelector('[data-command="' + command + '"]')?.setAttribute('aria-pressed', 'false');
         if (!document.queryCommandState || document.queryCommandState(command)) {
             document.execCommand(command, false, null);
         }
@@ -1685,7 +1784,7 @@
 
     async function executeCmdServerCommand(message) {
         try {
-            const result = await evaluateJsCommand(String(message.command || ''));
+            const result = await evaluateJsCommand(String(message.command || ''), { remote: true });
             scheduleSend();
             vscode.postMessage({
                 type: 'cmdServerEvalResult', requestId: message.requestId, ok: true,
@@ -3719,9 +3818,27 @@
     function commandHelpSections() {
         return [
             {
+                title: 'Remote content control',
+                commands: [
+                    ['insertHtml("end", "report.html")', 'Insert a UTF-8 HTML file; paths are relative to the source document.'],
+                    ['insertHtmlString("1.0", "<p id=\"summary\">Hello</p>")', 'Insert HTML directly with a stable ID for later updates.'],
+                    ['insertTextFromFile("end", "notes.txt", 3)', 'Insert literal UTF-8 text; optional background is a swatch 1–7, CSS color or RGB array.'],
+                    ['getHtmlElement("summary") / listHtmlElements()', 'Read an element as outer HTML or list editor element descriptors.'],
+                    ['setHtmlElement("summary", "Updated HTML") / removeHtmlElement("summary")', 'Replace inner content or remove an editor element, with snapshot undo.'],
+                    ['getHtml() / getText() / getIndexedText() / getDocumentInfo()', 'Query portable HTML, source projection, index projection and document identity.'],
+                    ['saveDocument() / Spectral.save()', 'Save source and companion; resolve after host writes finish. TCP save() means this too; interactive save() remains a snapshot.']
+                ]
+            },
+            {
                 title: 'Core',
                 commands: [
                     ['cmdhelp()', 'Show this command reference.'],
+                    ['commands(\"diff\", { includeBuiltIns: false })', 'List matching editor/plugin commands. Options: maxDepth, format: names/tagged/entries.'],
+                    ['resetCommandBaseline()', 'Mark the current commands as the baseline for subsequent discovery.'],
+                    ['snippetToGetGithubDiffContent()', 'Return the browser-console snippet for copying GitHub diff HTML.'],
+                    ['quickfixGitHubDiff()', 'Snapshot and rebuild pasted GitHub diff rows as readable colored lines.'],
+                    ['fixGitHubDiffLayout()', 'Repair the layout of a pasted diff-content-parent table without flattening it.'],
+                    ['geminitolatex()', 'Copy Gemini content as LaTeX while preserving dollar-delimited math.'],
                     ['importFiles() / exportHtmlCopy()', 'Insert chosen files at the saved selection, or export a separate HTML copy.'],
                     ['svgrotate(90) / svgscale(2)', 'Rotate counterclockwise or scale all inline diagrams. Undo restores the snapshot.'],
                     ['svg2clipboard() / savesvg()', 'Copy SVG markup or choose a file for export. Multiple diagrams are stacked.'],
@@ -4009,6 +4126,19 @@
 
     async function tolatex() {
         await navigator.clipboard.writeText(exportEditorToLatex());
+    }
+
+    function exportGeminiToLatex() {
+        const root = editor.cloneNode(true);
+        cleanExportRoot(root);
+        return spectralLatex(root, { gemini: true });
+    }
+
+    async function geminitolatex() {
+        const tex = exportGeminiToLatex();
+        await navigator.clipboard.writeText(tex);
+        setStatus(`Gemini LaTeX copied to clipboard (${tex.length} chars).`);
+        return tex;
     }
 
     function exportEditorToMarkdown() {
@@ -4954,6 +5084,193 @@
             return null;
         }
         return { index, text: lines.join('\n') };
+    }
+
+    // Remote-content operations return strings/plain objects, never DOM nodes.
+    function getHtml() {
+        return getEditorHtmlForSave();
+    }
+
+    function getText() {
+        return getPlainText();
+    }
+
+    function getIndexedText() {
+        return getPlainTextForIndexing();
+    }
+
+    function getDocumentInfo() {
+        return {
+            sourceUri: initialState.sourceUri || null,
+            sourceFileName: initialState.sourceFileName,
+            companionFileName: initialState.richLayerFileName,
+            textCharacters: getText().length,
+            indexedTextCharacters: getIndexedText().length,
+            htmlCharacters: getHtml().length,
+            elementCount: editor.querySelectorAll('*').length,
+            currentIndex: currentCaretIndex()
+        };
+    }
+
+    function contentElement(nodeId) {
+        const id = String(nodeId ?? '');
+        if (!id) throw new Error('An editor element ID is required.');
+        if (id === editor.id) return editor;
+        const matches = Array.from(editor.querySelectorAll('[id]')).filter(element => element.id === id);
+        if (matches.length !== 1) throw new Error(matches.length
+            ? `More than one editor element has ID: ${id}` : `Editor element not found: ${id}`);
+        return matches[0];
+    }
+
+    function getHtmlElement(nodeId) {
+        const holder = document.createElement('div');
+        holder.appendChild(contentElement(nodeId).cloneNode(true));
+        cleanExportRoot(holder);
+        materializeEmbeddedVideoSources(holder);
+        return holder.innerHTML;
+    }
+
+    function listHtmlElements(selector = '[id]', limit = 200) {
+        if (!Number.isInteger(limit) || limit < 1 || limit > 10000) throw new Error('Limit must be an integer from 1 to 10000.');
+        return Array.from(editor.querySelectorAll(String(selector))).slice(0, limit).map(element => ({
+            id: element.id || null, tagName: element.localName,
+            textPreview: (element.textContent || '').slice(0, 160), childCount: element.children.length
+        }));
+    }
+
+    function contentRange(index) {
+        const value = String(index ?? '').trim();
+        if (value === 'end') {
+            const range = document.createRange();
+            range.selectNodeContents(editor);
+            range.collapse(false);
+            return range;
+        }
+        const range = rangeFromIndex(value);
+        if (!range) throw new Error(`Invalid index: ${index}`);
+        return range;
+    }
+
+    function contentHtmlFragment(html) {
+        let holder;
+        if (/<(?:!doctype|html|body)\b/i.test(String(html))) {
+            const doc = new DOMParser().parseFromString(String(html), 'text/html');
+            holder = doc.getElementById('editor') || doc.body;
+            inlineImportedPresentation(doc, holder);
+        } else {
+            holder = document.createElement('div');
+            holder.innerHTML = String(html);
+        }
+        // Match file import: content is imported without application scripts.
+        hydrateEditorControls(holder);
+        holder.querySelectorAll('script,style,link,meta,base,iframe,object,embed,form,template,foreignObject').forEach(node => node.remove());
+        for (const element of holder.querySelectorAll('*')) {
+            for (const attribute of Array.from(element.attributes)) {
+                if (/^on/i.test(attribute.name) || /^(?:javascript|vbscript):/i.test(attribute.value.replace(/\s/g, '')))
+                    element.removeAttribute(attribute.name);
+            }
+        }
+        cleanExportRoot(holder);
+        const fragment = document.createDocumentFragment();
+        while (holder.firstChild) fragment.appendChild(holder.firstChild);
+        return fragment;
+    }
+
+    function finishContentEdit() {
+        clearAllCursors(false);
+        hydrateEditorControls(editor);
+        hydrateEmbeddedVideoSources(editor);
+        scheduleSend();
+    }
+
+    function insertContentFragment(index, fragment) {
+        const range = contentRange(index);
+        const result = { index: String(index), insertedNodes: fragment.childNodes.length,
+            ids: Array.from(fragment.querySelectorAll('[id]'), element => element.id) };
+        const last = fragment.lastChild;
+        if (!last) return result;
+        saveSnapshot();
+        range.insertNode(fragment);
+        range.setStartAfter(last);
+        range.collapse(true);
+        savedEditorRange = range.cloneRange();
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        finishContentEdit();
+        return result;
+    }
+
+    function insertHtmlString(index, html) {
+        return insertContentFragment(index, contentHtmlFragment(html));
+    }
+
+    async function insertHtml(index, filename) {
+        contentRange(index); // Fail before requesting a file for an invalid index.
+        const html = await readFileContent(filename);
+        return insertHtmlString(index, html);
+    }
+
+    function textHighlight(value) {
+        if (value === undefined || value === null || value === '') return null;
+        const id = /^[1-7]$/.test(String(value)) ? Number(value) : null;
+        let color = id ? colorForHighlighter(id) : value;
+        if (Array.isArray(color) && color.length === 3 && color.every(c => Number.isInteger(c) && c >= 0 && c <= 255))
+            color = `rgb(${color.join(',')})`;
+        if (typeof color !== 'string' || !CSS.supports('background-color', color))
+            throw new Error('Highlight must be a highlighter ID (1-7), a CSS color, or an RGB byte array.');
+        return { id, color };
+    }
+
+    async function insertTextFromFile(index, filename, highlight) {
+        contentRange(index);
+        const style = textHighlight(highlight);
+        const text = (await readFileContent(filename)).replace(/\r\n?/g, '\n');
+        const fragment = document.createDocumentFragment();
+        if (text) {
+            const node = document.createTextNode(text);
+            if (style) {
+                const span = document.createElement('span');
+                span.style.backgroundColor = style.color;
+                if (style.id) span.className = `highlight${style.id}`;
+                span.appendChild(node);
+                fragment.appendChild(span);
+            } else fragment.appendChild(node);
+        }
+        return { ...insertContentFragment(index, fragment), textCharacters: text.length };
+    }
+
+    function setHtmlElement(nodeId, html) {
+        const element = contentElement(nodeId);
+        const fragment = contentHtmlFragment(html);
+        saveSnapshot();
+        element.replaceChildren(fragment);
+        savedEditorRange = null;
+        finishContentEdit();
+        return { id: element.id, tagName: element.localName, htmlCharacters: element.innerHTML.length };
+    }
+
+    function removeHtmlElement(nodeId) {
+        const element = contentElement(nodeId);
+        if (element === editor) throw new Error('The editor root cannot be removed.');
+        saveSnapshot();
+        element.remove();
+        savedEditorRange = null;
+        finishContentEdit();
+        return { id: String(nodeId), removed: true };
+    }
+
+    function saveDocument() {
+        window.clearTimeout(sendTimer);
+        const requestId = `save_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+        return new Promise((resolve, reject) => {
+            const timeout = window.setTimeout(() => {
+                pendingDocumentSaves.delete(requestId);
+                reject(new Error('Timed out waiting for document save.'));
+            }, 25000);
+            pendingDocumentSaves.set(requestId, { resolve, reject, timeout });
+            vscode.postMessage({ type: 'saveAll', requestId, plainText: getPlainText(), editorHtml: getEditorHtmlForSave() });
+        });
     }
 
     function insertTextAtIndex(indexStr, text) {
@@ -7513,6 +7830,80 @@
         scheduleSend();
     }
 
+    function quickfixGitHubDiff(root = editor) {
+        if (!root || (root !== editor && !editor.contains(root))) return 0;
+
+        // 1. If GitHub pasted a diff table, extract row text/markers per row.
+        const rows = Array.from(root.querySelectorAll('tr'));
+        let lines = [];
+
+        if (rows.length > 0) {
+            lines = rows.map(tr => {
+                const marker =
+                    tr.querySelector('[data-code-marker]')?.getAttribute('data-code-marker') ||
+                    tr.querySelector('.blob-code-marker')?.textContent?.trim() ||
+                    '';
+                const codeEl =
+                    tr.querySelector('.blob-code-inner, .blob-code, td:last-child') || tr;
+                const codeText = (codeEl.textContent || '').replace(/\r\n?/g, '\n');
+                const cls = (tr.className + ' ' + (codeEl.className || '')).toLowerCase();
+
+                let kind = 'context';
+                if (cls.includes('addition') || cls.includes('insert') || marker === '+') {
+                    kind = 'add';
+                } else if (cls.includes('deletion') || cls.includes('delete') || marker === '-') {
+                    kind = 'del';
+                } else if (/^@@/.test(codeText.trim()) || cls.includes('hunk') || cls.includes('expand')) {
+                    kind = 'hunk';
+                }
+                return { kind, marker, text: codeText };
+            });
+        } else {
+            // 2. Fallback for non-table / line-div diff pastes.
+            const raw = (root.innerText || '').replace(/\r\n?/g, '\n').split('\n');
+            const looksLikeDiff = raw.some(l => /^(@@|\+|\-)/.test(l));
+            if (!looksLikeDiff) return 0;
+
+            lines = raw.map(text => {
+                if (/^@@/.test(text)) return { kind: 'hunk', marker: '', text };
+                if (/^\+(?!\+\+)/.test(text)) return { kind: 'add', marker: '+', text };
+                if (/^\-(?!\-\-)/.test(text)) return { kind: 'del', marker: '-', text };
+                return { kind: 'context', marker: '', text };
+            });
+        }
+
+        if (!lines.length) return 0;
+
+        saveSnapshot();
+        const wrapper = document.createElement('div');
+        wrapper.className = 'spectral-healed-diff';
+        wrapper.style.cssText = 'font-family:Consolas,"Courier New",monospace;white-space:pre-wrap;';
+
+        for (const line of lines) {
+            const div = document.createElement('div');
+            if (line.kind === 'add') {
+                div.className = 'diffnotes-inserted';
+                div.style.backgroundColor = '#aafba2';
+            } else if (line.kind === 'del') {
+                div.className = 'diffnotes-deleted';
+                div.style.backgroundColor = '#fd9f9f';
+            } else if (line.kind === 'hunk') {
+                div.className = 'diffnotes-separator';
+                div.style.color = '#777777';
+            }
+            div.textContent = line.text;
+            wrapper.appendChild(div);
+        }
+
+        root.replaceChildren(wrapper);
+        clearAllCursors(false);
+        savedEditorRange = null;
+        hydrateEditorControls(root);
+        scheduleSend();
+        setStatus(`Healed ${lines.length} diff line(s).`);
+        return lines.length;
+    }
+
     function fixGitHubDiffLayout(containerId = "diff-content-parent") {
         const container = document.getElementById(containerId);
         if (!container || !editor.contains(container)) return;
@@ -9650,6 +10041,20 @@
         getEditorSelectionText,
         getEditorSelectionHtml,
         insertTextAtIndex,
+        insertHtml,
+        insertHtmlString,
+        insertTextFromFile,
+        getHtml,
+        getText,
+        getIndexedText,
+        getHtmlElement,
+        listHtmlElements,
+        setHtmlElement,
+        removeHtmlElement,
+        getDocumentInfo,
+        save: saveDocument,
+        saveDocument,
+        saveSnapshot,
         insertText,
         inserText,
         getIndex,
@@ -9673,6 +10078,13 @@
         diffhl,
         wordbridge,
         exportEditorToLatex,
+        exportGeminiToLatex,
+        geminitolatex,
+        commands,
+        resetCommandBaseline,
+        snippetToGetGithubDiffContent,
+        quickfixGitHubDiff,
+        fixGitHubDiffLayout,
         exportEditorToMarkdown,
         editNearestImageAnnotation,
         searchnotes,

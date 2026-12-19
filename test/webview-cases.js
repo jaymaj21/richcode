@@ -94,6 +94,24 @@
             'JS Cmd disables dark mode and restores display of custom swatches');
         customSwatch.style.removeProperty('background-color');
 
+        api.setEditorHtml('toolbar');
+        editor.focus();
+        getSelection().collapse(editor.firstChild, 0);
+        const boldButton = $('boldButton');
+        boldButton.click();
+        customSwatch.click();
+        for (const button of [boldButton, customSwatch]) {
+            check(button.getAttribute('aria-pressed') === 'true'
+                && getComputedStyle(button).boxShadow.includes('rgb(255, 128, 0)'), 'Active tool shows a thin orange border');
+        }
+        darkToggle.click();
+        check(getComputedStyle(customSwatch).boxShadow.includes('rgb(0, 127, 255)'),
+            'Dark mode compensates for inversion of the orange indicator');
+        darkToggle.click();
+        $('removeBoldButton').click();
+        customSwatch.click();
+        check([boldButton, customSwatch].every(button => button.getAttribute('aria-pressed') === 'false'),
+            'Deactivating a tool removes its orange border');
         api.setEditorHtml('one two three four five');
         editor.focus();
         getSelection().selectAllChildren(editor);
@@ -332,6 +350,140 @@
             'Ctrl+S omits control labels and keeps ordinary linked source text');
         check(['>N</button>', 'Reveal image', 'diagram.svg', 'Other control']
             .every(label => controlSave.editorHtml.includes(label)), 'Ctrl+S retains controls in the rich HTML companion');
+        await command('window.catalogCheck = commands("quickfixGitHubDiff", { includeBuiltIns: false })');
+        check(window.catalogCheck.includes('quickfixGitHubDiff'), 'commands discovers closure-local editor functions through JS Cmd');
+        api.registerCommand('parityCatalogPlugin', () => 17);
+        await command('window.catalogCheck = commands("parityCatalogPlugin", { format: "entries" })');
+        check(window.catalogCheck.some(entry => entry.path === 'parityCatalogPlugin' && entry.fn() === 17),
+            'commands discovers registered plugins with callable entries');
+        check(api.commands('reflow').includes('reflow'), 'commands includes shorthand aliases');
+        check(api.snippetToGetGithubDiffContent() === 'copy(document.getElementById("diff-content-parent").outerHTML)',
+            'GitHub diff copy snippet matches standalone');
+
+        const githubTable = '<table><tbody>'
+            + '<tr class="hunk"><td>@@ heading @@</td></tr>'
+            + '<tr class="addition"><td>12</td><td data-code-marker="+"><span class="blob-code-inner">  const x = &lt;value&gt;;</span></td></tr>'
+            + '<tr class="deletion"><td>13</td><td data-code-marker="-"><span class="blob-code-inner">old line</span></td></tr>'
+            + '<tr><td>14</td><td><span class="blob-code-inner">context</span></td></tr>'
+            + '</tbody></table>';
+        api.setEditorHtml(githubTable);
+        const githubBefore = editor.innerHTML;
+        await command('quickfixGitHubDiff()');
+        check(editor.querySelector('.spectral-healed-diff')?.children.length === 4
+            && editor.querySelector('.diffnotes-inserted')?.textContent === '  const x = <value>;'
+            && editor.querySelector('.diffnotes-deleted')?.textContent === 'old line'
+            && !editor.querySelector('table'), 'GitHub diff cleanup preserves code and identifies added/deleted/hunk rows');
+        key(editor, 's', { ctrlKey: true });
+        const healedSave = messages.filter(message => message.type === 'saveAll').at(-1);
+        check(healedSave.editorHtml.includes('background-color:') && healedSave.plainText.includes('const x = <value>;')
+            && !healedSave.plainText.includes('12'), 'GitHub diff formatting persists and line numbers are omitted from source');
+        await command('undo()');
+        check(editor.innerHTML === githubBefore, 'GitHub diff cleanup is snapshot-undoable');
+        api.setEditorHtml('+added<br>-removed<br>@@ hunk @@<br> context');
+        await command('quickfixGitHubDiff()');
+        check(editor.querySelector('.diffnotes-inserted')?.textContent === '+added'
+            && editor.querySelector('.diffnotes-deleted')?.textContent === '-removed', 'GitHub diff cleanup handles plain diff lines');
+        api.setEditorHtml('<p>ordinary text</p>');
+        const ordinaryBefore = editor.innerHTML;
+        check(api.quickfixGitHubDiff() === 0 && editor.innerHTML === ordinaryBefore, 'Non-diff content is left untouched');
+
+        api.setEditorHtml('<p>For <strong>$v_p$</strong> and $k = '
+            + String.raw`\frac{2\pi}{\lambda}$</p>`
+            + '<div>$$v_p = <span>' + String.raw`\frac{\omega}{k}</span>$$</div>`
+            + '<p>Prices $5 and $10. Ordinary 50% &amp; $x$.</p>'
+            + '<pre><code>$literal_code$</code></pre>');
+        const geminiBefore = editor.innerHTML;
+        const geminiLatex = api.exportGeminiToLatex();
+        check(geminiLatex.includes('$v_p$') && geminiLatex.includes(String.raw`$k = \frac{2\pi}{\lambda}$`)
+            && geminiLatex.includes(String.raw`\frac{\omega}{k}`) && geminiLatex.includes('\\[')
+            && geminiLatex.includes('Prices \\$5 and \\$10') && geminiLatex.includes('$literal_code$'),
+            'Gemini LaTeX preserves cross-inline math, display formulas, prose dollars and code');
+        check(editor.innerHTML === geminiBefore && api.exportEditorToLatex().includes('\\$v\\_p\\$'),
+            'Gemini export leaves the document and ordinary LaTeX export unchanged');
+        const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+        let geminiClipboard = null;
+        try {
+            Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+                writeText: async text => { geminiClipboard = text; }
+            } });
+            await command('geminitolatex()');
+            check(geminiClipboard === geminiLatex, 'geminitolatex copies the converted text through JS Cmd');
+        } finally {
+            if (clipboardDescriptor) Object.defineProperty(navigator, 'clipboard', clipboardDescriptor);
+            else delete navigator.clipboard;
+        }
+        let remoteNumber = 0;
+        const beginRemote = command => {
+            const requestId = 'remote-content-' + ++remoteNumber;
+            sendToWebview({ type: 'cmdServerCommand', requestId, command });
+            return requestId;
+        };
+        const remoteReply = id => messages.find(message => message.type === 'cmdServerEvalResult' && message.requestId === id);
+        api.setEditorHtml('start<br>tail<img alt="last media">');
+        const htmlRequestId = beginRemote('insertHtml("2.0", "section.html")');
+        const htmlRead = messages.at(-1);
+        check(htmlRead.type === 'readFileContent' && htmlRead.filename === 'section.html', 'TCP insertHtml requests a UTF-8 file through the host');
+        sendToWebview({ type: 'fileContentReadResult', requestId: htmlRead.requestId, ok: true,
+            text: '<!doctype html><html><head><style>.remote-color{color:rgb(1,2,3)}</style></head>'
+                + '<body><nav>not imported</nav><div id="editor"><section id="ai-block" class="remote-color">Remote <b>HTML</b>'
+                + '<script>window.remoteScriptRan=true<' + '/script></section></div></body></html>' });
+        await tick();
+        check(remoteReply(htmlRequestId)?.ok && JSON.parse(remoteReply(htmlRequestId).result).ids.includes('ai-block')
+            && editor.querySelector('#ai-block')?.previousSibling?.localName === 'br'
+            && !editor.textContent.includes('not imported') && !editor.querySelector('script') && !window.remoteScriptRan,
+            'TCP HTML insertion imports companion content at its index without application chrome/scripts');
+        check(editor.querySelector('#ai-block').style.color === 'rgb(1, 2, 3)', 'TCP full-document import retains presentation rules');
+        const textRequestId = beginRemote('insertTextFromFile("end", "notes.txt", 3)');
+        const textRead = messages.at(-1);
+        sendToWebview({ type: 'fileContentReadResult', requestId: textRead.requestId, ok: true, text: '<b>literal</b>\r\n\u03bb\rnext' });
+        await tick();
+        const textSpan = editor.lastElementChild;
+        check(remoteReply(textRequestId)?.ok && textSpan.classList.contains('highlight3')
+            && textSpan.textContent === '<b>literal</b>\n\u03bb\nnext' && !textSpan.querySelector('b')
+            && textSpan.previousSibling.localName === 'img', 'TCP text file insertion is literal, LF-normalized, highlighted and follows trailing media');
+        check(api.getHtmlElement('ai-block').includes('<b>HTML</b>')
+            && api.listHtmlElements().some(element => element.id === 'ai-block')
+            && api.getDocumentInfo().htmlCharacters === api.getHtml().length, 'Remote inspection returns serializable content and document information');
+        const originalBlock = api.getHtmlElement('ai-block');
+        api.setHtmlElement('ai-block', '<em>Updated</em>');
+        check(editor.querySelector('#ai-block em')?.textContent === 'Updated', 'Element update preserves its ID and replaces its content');
+        api.removeHtmlElement('ai-block');
+        check(!editor.querySelector('#ai-block'), 'Element removal affects editor content');
+        await command('undo()');
+        check(editor.querySelector('#ai-block em')?.textContent === 'Updated', 'Remote element removal is snapshot-undoable');
+        api.setHtmlElement('ai-block', originalBlock);
+        let invalidId = beginRemote('getHtmlElement("ai-block")');
+        await tick();
+        check(remoteReply(invalidId)?.ok === false && remoteReply(invalidId).error.includes('More than one'), 'Ambiguous IDs produce explicit remote errors');
+        api.setEditorHtml('<div id="ai-block">stable</div>');
+        const unchangedContent = api.getHtml();
+        for (const expression of ['getHtmlElement("top_toolbars")', 'removeHtmlElement("editor")',
+            'insertHtml("bad-index", "bad.html")', 'insertTextFromFile("end", "bad.txt", [300,0,0])']) {
+            const id = beginRemote(expression);
+            await tick();
+            check(remoteReply(id)?.ok === false && api.getHtml() === unchangedContent, 'Remote invalid operation fails without changing content: ' + expression);
+        }
+        const missingFile = beginRemote('insertHtml("end", "missing.html")');
+        const missingRead = messages.at(-1);
+        sendToWebview({ type: 'fileContentReadResult', requestId: missingRead.requestId, ok: false, error: 'File missing' });
+        await tick();
+        check(remoteReply(missingFile)?.ok === false && remoteReply(missingFile).error === 'File missing'
+            && api.getHtml() === unchangedContent, 'File-read failures are propagated over TCP without partial edits');
+        const savedRequest = beginRemote('save()');
+        const saveMessage = messages.at(-1);
+        check(saveMessage.type === 'saveAll' && saveMessage.requestId && !remoteReply(savedRequest), 'TCP save waits for host disk acknowledgement');
+        sendToWebview({ type: 'saveAllResult', requestId: saveMessage.requestId, ok: true,
+            result: { sourceUri: 'file:///fixture.java', companionUri: 'file:///fixture.java.html' } });
+        await tick();
+        check(remoteReply(savedRequest)?.ok && JSON.parse(remoteReply(savedRequest).result).companionUri.endsWith('.html'), 'TCP save returns confirmed source/companion locations');
+        const failedSave = beginRemote('saveDocument()');
+        sendToWebview({ type: 'saveAllResult', requestId: messages.at(-1).requestId, ok: false, error: 'Write denied' });
+        await tick();
+        check(remoteReply(failedSave)?.ok === false && remoteReply(failedSave).error === 'Write denied', 'TCP save reports disk failures');
+        const asyncBatch = beginRemote('await Promise.resolve(); insertHtmlString("end", '
+            + JSON.stringify('<p id="batch">batch</p>') + '); return getHtmlElement("batch");');
+        await tick();
+        check(remoteReply(asyncBatch)?.ok && remoteReply(asyncBatch).result.includes('batch'), 'Remote async statement batches execute and return values');
         check(!testErrors.length, 'no uncaught errors: ' + testErrors.join(', '));
         output.textContent = 'PASS: ' + checks.join('; ');
     } catch (err) {

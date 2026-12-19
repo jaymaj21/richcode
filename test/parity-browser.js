@@ -141,7 +141,35 @@ async function run() {
                 if (editor.querySelectorAll('.highlight').length !== 2) {
                     throw Error('Standalone outer-brace highlights missing');
                 }
-                output.textContent = 'PASS: standalone companion, note, caret, escaped quote matching, and outer-brace navigation';
+                editor.innerHTML = '<h3>Definitions</h3><p>For <strong>$v_p$</strong> and $k = '
+                    + String.raw`\frac{2\pi}{\lambda}$</p>`
+                    + '<ul><li>Phase velocity<div>$$v_p = <span>'
+                    + String.raw`\frac{\omega}{k}</span>$$</div></li></ul>`
+                    + '<table><tbody><tr><td>Formula</td><td>$v_<em>g</em> = '
+                    + String.raw`\frac{d\omega}{dk}$</td></tr></tbody></table>`
+                    + '<p>Prices $5 and $10. Ordinary 50% &amp; $x$.</p>'
+                    + '<p>Use <code>$foo_bar$</code> literally.</p><pre><code>$$literal$$</code></pre>'
+                    + '<math><semantics><mi>x</mi><annotation encoding="application/x-tex">x^2</annotation></semantics></math>';
+                const sourceMarkup = editor.innerHTML;
+                const gemini = exportGeminiToLatex();
+                for (const fragment of [
+                    '\\paragraph*{Definitions}', '\\textbf{$v_p$}', '$k = \\frac{2\\pi}{\\lambda}$',
+                    '\\[\nv_p = \\frac{\\omega}{k}\n\\]', 'Formula & $v_g = \\frac{d\\omega}{dk}$',
+                    'Prices \\$5 and \\$10. Ordinary 50\\% \\& $x$.', '\\texttt{\\$foo\\_bar\\$}',
+                    '\\begin{verbatim}\n$$literal$$\n\\end{verbatim}', '$x^2$'
+                ]) {
+                    if (!gemini.includes(fragment)) throw Error('Missing Gemini export fragment: ' + fragment + '\n' + gemini);
+                }
+                if (editor.innerHTML !== sourceMarkup || !exportEditorToLatex().includes('\\$v\\_p\\$')) {
+                    throw Error('Gemini export changed the editor or regular LaTeX conversion');
+                }
+                let copied;
+                Object.defineProperty(navigator, 'clipboard', {
+                    configurable: true, value: { writeText: async text => { copied = text; } }
+                });
+                window.alert = () => {};
+                if (await geminitolatex() !== gemini || copied !== gemini) throw Error('Gemini command did not copy LaTeX');
+                output.textContent = 'PASS: standalone companion, note, caret, escaped quote matching, outer-brace navigation, and Gemini LaTeX';
             } catch (err) { output.textContent = 'FAIL: ' + err.message; }
         };
         await exercise('standalone', source.replace(/<\/body>(?=\s*<\/html>\s*$)/, () => '<script>(' + runStandalone.toString() + ')('

@@ -1,5 +1,46 @@
 # Development Log
 
+## Workbench and public mirror workflow
+
+Make extension changes in `jmtools/development_tools/SpectralHtmlEditor/Spectralweb_vscode`
+first, then mirror that checkout into the public `richcode` repository. Keep code,
+tests and documentation portable so they can be copied unchanged. Both checkouts
+now carry their own `cmd_client.tcl`; test/documentation references use that local
+copy. Standalone-browser comparisons are optional through
+`SPECTRAL_STANDALONE_HTML` when the sibling fixture is absent. Do not mirror Git
+metadata, personal agent configuration or generated packages as extension source.
+
+## Remote content API and acknowledged saving
+
+Added file-based `insertHtml` and `insertTextFromFile`, inline `insertHtmlString`,
+portable `getHtmlElement`/`getHtml`, source `getText`, scoped ID-based updates and
+removal, element listing and document information. New mutations snapshot for
+undo and rehydrate controls. Text highlighting accepts current swatches 1–7,
+CSS colors and RGB arrays. UTF-8 reads use the existing extension-host reader.
+
+TCP `save()` now uses an acknowledged source/companion save; interactive `save()`
+retains snapshot semantics. `saveDocument()` and `Spectral.save()` explicitly
+save to disk. The host reports write failures, and a cancelled source save is an
+error. Async statement batches are compiled before execution, avoiding replay of
+side effects on runtime syntax errors. NULs in remote replies are escaped.
+
+See `REMOTE_CONTROL.md` for the API and client examples. Verified production
+webview message handling, file/import failures, highlighting, literal text,
+ID scoping/ambiguity, snapshot undo and save acknowledgement/error routing. The
+disposable live VS Code test uses the actual TCP server and `cmd_client.js` to
+read real UTF-8 files, inspect content, exercise a save failure, save both files
+and reopen the rich content. Windows source EOL conventions are preserved.
+
+## Recent standalone parity: discovery, GitHub diffs and Gemini LaTeX
+
+Compared standalone changes after the last shared aesthetics commit. Ported the missing command catalog and quick GitHub diff cleanup, including the local copy-snippet helper, plus Gemini-aware LaTeX conversion. `fixGitHubDiffLayout` was already implemented.
+
+The webview uses an IIFE, so enumerating `window` alone misses most commands. The host now embeds names of editor function declarations in initial state; the catalog resolves those in the evaluator's lexical scope and merges aliases, registered plugins and browser functions. The baseline and filtering options match the standalone API. `Spectral.commandNames()` remains the plugin-only list.
+
+`quickfixGitHubDiff()` takes a snapshot, clears stale cursors/ranges after replacement, synchronizes the document and saves its colors inline for portable companions. Gemini math protection reuses the standalone implementation inside `media/latex.js`, behind an opt-in flag, and only processes a clone. The regular LaTeX path is unchanged.
+
+Validation: all 32 Node tests, production browser parity checks (including standalone interoperability), syntax checks and the existing disposable VS Code save/reopen test passed. Existing local changes to `spectralMultiCursor.html` and `test/parity-browser.js` were preserved.
+
 This file is the progressive handoff note for `Spectralweb_vscode`.
 
 ## 2026-09-19: Local JS Command Server Plugin

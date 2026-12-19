@@ -322,6 +322,7 @@ test('markdownToHtml renders common Spectral markdown structures', () => {
 });
 
 require('./note-search-tests')(test);
+require('./command-catalog-tests')(test);
 
 let failures = 0;
 tests.forEach(({ name, fn }) => {

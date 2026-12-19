@@ -1,4 +1,4 @@
-function spectralLatex(root) {
+function spectralLatex(root, { gemini = false } = {}) {
     function escapeLatex(s) {
       return s
         .replace(/\\/g, '\\textbackslash{}')
@@ -101,6 +101,89 @@ function spectralLatex(root) {
     }
 
     // Generic DOM -> LaTeX
+  const geminiMath = new WeakMap();
+
+  // Gemini paste can expose TeX as text spread across inline formatting nodes.
+  // Protect complete formulas before the regular converter escapes prose.
+  function protectGeminiMath(root) {
+    let textNodes = [];
+    const blockTags = new Set([
+      'article', 'aside', 'blockquote', 'br', 'dd', 'div', 'dl', 'dt', 'figcaption',
+      'figure', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr',
+      'li', 'ol', 'p', 'section', 'table', 'td', 'th', 'ul'
+    ]);
+
+    function flush() {
+      if (!textNodes.length) return;
+      const nodes = textNodes;
+      textNodes = [];
+      let length = 0;
+      const offsets = nodes.map(node => {
+        const start = length;
+        length += node.length;
+        return { node, start, end: length };
+      });
+      const text = nodes.map(node => node.data).join('');
+      const matches = [];
+      let opening = null;
+
+      for (const token of text.matchAll(/(\\*)(\$+)/g)) {
+        const [, backslashes, dollars] = token;
+        if (backslashes.length % 2 || dollars.length > 2) continue;
+        const start = token.index + backslashes.length;
+        const end = start + dollars.length;
+        const display = dollars.length === 2;
+        if (opening?.display && !display) continue;
+
+        const canClose = display || (/\S/.test(text[start - 1] || '') && !/[0-9]/.test(text[end] || ''));
+        if (opening && opening.display === display && canClose) {
+          const tex = text.slice(opening.end, start).trim();
+          if (tex && (display || !/[\r\n]/.test(tex))) {
+            matches.push({ start: opening.start, end, tex, display });
+            opening = null;
+            continue;
+          }
+        }
+        opening = display || /\S/.test(text[end] || '') ? { start, end, display } : null;
+      }
+
+      const ranges = matches.map(match => {
+        const first = offsets.find(entry => match.start < entry.end);
+        const last = offsets.find(entry => match.end <= entry.end);
+        const range = document.createRange();
+        range.setStart(first.node, match.start - first.start);
+        range.setEnd(last.node, match.end - last.start);
+        return { range, ...match };
+      });
+      for (const { range, tex, display } of ranges.reverse()) {
+        const marker = document.createElement('span');
+        geminiMath.set(marker, { tex, display });
+        range.deleteContents();
+        range.insertNode(marker);
+      }
+    }
+
+    function walk(node) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        if (node.length) textNodes.push(node);
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      if (node.matches('math, mjx-container, .katex, pre, code, script, style, svg, textarea')) {
+        flush();
+        return;
+      }
+      const boundary = blockTags.has(node.localName);
+      if (boundary) flush();
+      Array.from(node.childNodes).forEach(walk);
+      if (boundary) flush();
+    }
+
+    walk(root);
+    flush();
+  }
+
+
     function nodeToLatex(node) {
       if (node.nodeType === Node.TEXT_NODE) {
         return escapeLatex(node.nodeValue);
@@ -111,6 +194,10 @@ function spectralLatex(root) {
       const tag = el.tagName.toLowerCase();
 
       // Math cases
+      const protectedMath = geminiMath.get(el);
+      if (protectedMath) {
+        return protectedMath.display ? `\\[\n${protectedMath.tex}\n\\]` : `$${protectedMath.tex}$`;
+      }
       if (tag === 'math') {
         const tex = extractTexFromMath(el);
         if (tex != null) {
@@ -225,5 +312,6 @@ function spectralLatex(root) {
           .replace(/\n{3,}/g, '\n\n');
       }).join('').trim();
     }
+    if (gemini) { root = root.cloneNode(true); protectGeminiMath(root); }
     return cleanLatexOutsideVerbatim(childrenToLatex(root));
 }

@@ -36,13 +36,27 @@ Myclass.java.html
 
 This is intentionally a separate project from `Spectral_vscode`. That project explores a structured JSON-HLT model. This project explores the faster path: keep compatibility with `spectralMultiCursor.html` so functions from that file can be moved over incrementally.
 
-## Start Here
+## Recent standalone commands
+
+For AI/TCP content insertion, element inspection/editing and confirmed document
+saving, see [Remote content API](REMOTE_CONTROL.md). Both JavaScript and Tcl TCP
+clients can use it.
+
+Use these from **JS Cmd** (`Ctrl+Q`):
+
+- `commands("diff", { includeBuiltIns: false })` lists matching editor commands, aliases and registered plugins. It also accepts `maxDepth` and `format: "names"`, `"tagged"`, or `"entries"`. `resetCommandBaseline()` resets the comparison baseline.
+- `snippetToGetGithubDiffContent()` returns the browser DevTools snippet for copying GitHub's diff container.
+- `quickfixGitHubDiff()` snapshots and rebuilds pasted GitHub diff tables or plain diff lines into colored, readable lines. `undo()` restores the snapshot. The existing `fixGitHubDiffLayout()` repairs the table layout without flattening it.
+- `geminitolatex()` copies Gemini-style content as LaTeX, preserving dollar-delimited formulas across inline formatting. `exportGeminiToLatex()` returns that text without copying or changing the editor. Ordinary `tolatex()` keeps its existing behavior.
+
+## Development orientation
 
 Future Codex sessions should read these files first:
 
 1. `DEVELOPMENT_LOG.md`
 2. `DESIGN.md`
 3. `TESTING.md`
+4. [Parity plan](PARITY_PLAN.md) and [implementation tracker](PARITY_TRACKER.md)
 
 Then inspect:
 

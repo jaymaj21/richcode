@@ -87,6 +87,14 @@
     filter: invert(1);
 }
 
+/* The dark view inverts the entire page, including active tool indicators. */
+:root { --spectral-active-outline: #ff8000; }
+:root.spectral-dark { --spectral-active-outline: #007fff; }
+
+.toolbar :is([data-command], .hlButton)[aria-pressed="true"] {
+    box-shadow: inset 0 0 0 2px var(--spectral-active-outline);
+}
+
 #toggle-dark-mode[aria-pressed="true"] {
     outline: 2px solid currentColor;
     outline-offset: -3px;
@@ -240,7 +248,7 @@ label {
     text-decoration: underline;
 }
 
-.hlButton[aria-pressed="true"] { outline: 2px solid currentColor; outline-offset: 1px; }
+
 .editor.brush-active { cursor: crosshair; }
 
 .hlButton {

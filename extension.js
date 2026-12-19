@@ -117,8 +117,19 @@ class SpectralWebEditorProvider {
             }
 
             if (message.type === 'saveAll') {
-                await this.applyWebviewChange(document, message);
-                await this.saveDocumentAndRichLayer(document);
+                try {
+                    await this.applyWebviewChange(document, message);
+                    await this.saveDocumentAndRichLayer(document);
+                    if (message.requestId) await webviewPanel.webview.postMessage({
+                        type: 'saveAllResult', requestId: message.requestId, ok: true,
+                        result: { sourceUri: document.uri.toString(), companionUri: companionHtmlUri(document.uri).toString() }
+                    });
+                } catch (error) {
+                    if (message.requestId) await webviewPanel.webview.postMessage({
+                        type: 'saveAllResult', requestId: message.requestId, ok: false, error: error.message
+                    });
+                    else vscode.window.showErrorMessage('Spectral save failed: ' + error.message);
+                }
                 return;
             }
 
@@ -235,7 +246,7 @@ class SpectralWebEditorProvider {
 
     async saveDocumentAndRichLayer(document) {
         if (document.isDirty) {
-            await document.save();
+            if (!await document.save()) throw new Error('Source save was cancelled or failed.');
         }
         await this.saveRichLayerForDocument(document);
     }
@@ -445,7 +456,7 @@ class SpectralWebEditorProvider {
         if (pending.socket.destroyed) return;
         const prefix = message.ok ? 'Result: ' : 'Error: ';
         const value = message.ok ? message.result : message.error;
-        pending.socket.write(`${prefix}${String(value == null ? '' : value)}\0`);
+        pending.socket.write(`${prefix}${String(value == null ? '' : value).replace(/\0/g, '\\0')}\0`);
         pending.socket.spectralCommandBusy = false;
         this.dispatchNextSocketCommand(pending.webview, pending.serverKey, pending.socket);
     }
@@ -550,8 +561,12 @@ class SpectralWebEditorProvider {
         const pluginScriptTags = this.getPluginScriptTags(webview, nonce);
         const state = JSON.stringify({
             sourceFileName: basename(document.uri),
+            sourceUri: document.uri.toString(),
             richLayerFileName: `${basename(document.uri)}.html`,
-            initialEditorHtml
+            initialEditorHtml,
+            editorFunctionNames: [...fs.readFileSync(
+                vscode.Uri.joinPath(this.context.extensionUri, 'media', 'editor.js').fsPath, 'utf8'
+            ).matchAll(/^    (?:async )?function ([A-Za-z_$][\w$]*)\(/gm)].map(match => match[1])
         }).replace(/[<>&]/g, char => ({ '<': '\\u003c', '>': '\\u003e', '&': '\\u0026' }[char]));
 
         return `<!doctype html>
