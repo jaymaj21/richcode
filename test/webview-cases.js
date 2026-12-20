@@ -26,6 +26,10 @@
             'Editor chrome uses the same gray as the editor');
         editor.querySelector('.note-button').click();
         check($('popupTextarea').value === 'note', 'reopened companion note');
+        editor.focus();
+        getSelection().setBaseAndExtent(editor.firstChild, 0, editor.firstChild, 3);
+        check(key(editor, '}') && getSelection().toString() === 'one',
+            'Closing brace allows native replacement of selected text');
         const command = async expression => {
             $('js-command').click();
             await tick(20);

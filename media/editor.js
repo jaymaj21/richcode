@@ -5601,7 +5601,7 @@
             return true;
         }
 
-        if (key !== '}') {
+        if (key !== '}' || !range.collapsed) {
             return false;
         }
 

@@ -5941,7 +5941,6 @@ document.addEventListener('keydown', function(event) {
             return; // Let it behave normally elsewhere
         } 
         
-        event.preventDefault();
         handleBraceKey(event);
      }
      else if (cursors.length == 0 && event.key === 'Tab') {
@@ -7407,61 +7406,32 @@ function handleBraceKey(event) {
   if (!selection.rangeCount) return;
 
   const range = selection.getRangeAt(0);
-  const node = range.startContainer;
-  const offset = range.startOffset;
-
-  if (!editor.contains(node) || node.nodeType !== Node.TEXT_NODE) return;
-
-  const lineStartOffset = node.textContent.lastIndexOf('\n', offset - 1) + 1;
-  const lineEndOffset = node.textContent.indexOf('\n', offset);
-  const lineEnd = lineEndOffset === -1 ? node.textContent.length : lineEndOffset;
-
-  const lineText = node.textContent.slice(lineStartOffset, lineEnd);
+  if (!editor.contains(range.commonAncestorContainer)) return;
 
   if (event.key === '}') {
-     
-    if (/^\s+$/.test(lineText)) {
-      // Remove up to 4 leading spaces
-      let newLineText = lineText;
-      for (let i = 0; i < 4; i++) {
-        if (newLineText.startsWith(' ')) {
-          newLineText = newLineText.slice(1);
-        } else {
-          break;
-        }
-      }
-      const before = node.textContent.slice(0, lineStartOffset);
-      const after = node.textContent.slice(lineEnd);
-      const updated = before + newLineText + after;
-
-      node.textContent = updated;
-
-      // Reset cursor
-      const newOffset = before.length + newLineText.length;
-      const newRange = document.createRange();
-      newRange.setStart(node, newOffset);
-      newRange.setEnd(node, newOffset);
-
-      selection.removeAllRanges();
-      selection.addRange(newRange);
-
-      event.preventDefault();
+    // Let native typing insert the brace, replacing any selection or one indent.
+    if (!range.collapsed) return;
+    let node = range.startContainer;
+    let offset = range.startOffset;
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      node = node.childNodes[offset - 1];
+      offset = node?.textContent.length;
     }
-  } else if (event.key === '{') {
-      
-    event.preventDefault();
-
-    // Insert "{}" and move cursor between
-    const before = node.textContent.slice(0, offset);
-    const after = node.textContent.slice(offset);
-    node.textContent = before + '{}' + after;
-
-    const newRange = document.createRange();
-    newRange.setStart(node, offset + 1);
-    newRange.setEnd(node, offset + 1);
-    selection.removeAllRanges();
-    selection.addRange(newRange);
+    if (node?.nodeType !== Node.TEXT_NODE) return;
+    const before = node.data.slice(0, offset);
+    const indent = before.slice(before.lastIndexOf('\n') + 1);
+    if (/^[ \t]* $/.test(indent)) {
+      const count = / {1,4}$/.exec(indent)[0].length;
+      selection.setBaseAndExtent(node, offset - count, node, offset);
+    }
+    return;
   }
+
+  event.preventDefault();
+  range.deleteContents();
+  const pair = document.createTextNode('{}');
+  range.insertNode(pair);
+  selection.collapse(pair, 1);
 }
 
 

@@ -169,6 +169,15 @@ async function run() {
                 });
                 window.alert = () => {};
                 if (await geminitolatex() !== gemini || copied !== gemini) throw Error('Gemini command did not copy LaTeX');
+                editor.focus();
+                const closeBrace = () => editor.dispatchEvent(new KeyboardEvent('keydown',
+                    { key: '}', bubbles: true, cancelable: true }));
+                editor.textContent = 'abc';
+                selection.collapse(editor.firstChild, 2);
+                if (!closeBrace() || !selection.isCollapsed) throw Error('Closing brace blocked in text');
+                editor.textContent = 'x\n        ';
+                selection.collapse(editor.firstChild, editor.textContent.length);
+                if (!closeBrace() || selection.toString() !== '    ') throw Error('Closing brace dedent failed');
                 output.textContent = 'PASS: standalone companion, note, caret, escaped quote matching, outer-brace navigation, and Gemini LaTeX';
             } catch (err) { output.textContent = 'FAIL: ' + err.message; }
         };
