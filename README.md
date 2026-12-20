@@ -25,6 +25,27 @@ Myclass.java.html
 
 `Myclass.java.html` contains a Spectral-style `#editor` div, inline style/script support, the text popup, and metadata. Loading reuses `#editor.innerHTML` directly.
 
+## Explore the k-d tree example
+
+Why can a nearest-neighbor search for `(6, 2)` skip two of the five points?
+Compare the source in [kdtree.js](./kdtree.js) with the illustrated walkthrough in [kdtree.js.html](./kdtree.js.html).
+Open `kdtree.js.html` locally in a browser and click the **N** buttons for notes.
+To explore it in VS Code, keep both files together and open `kdtree.js` with **Spectral Web Rich Editor**.
+
+[SPECTRAL_CODE_WALKTHROUGHS.md](./SPECTRAL_CODE_WALKTHROUGHS.md) explains how to add diagrams,
+highlights and notes while preserving the source code. The guide's Node.js example,
+[companion.cjs](./companion.cjs), illustrates the branch-skipping test with one highlight, one SVG and one note.
+
+To try it, copy only `kdtree.js` into a new `demo` folder beside `companion.cjs`.
+From the folder containing the script, run
+
+```sh
+node companion.cjs demo/kdtree.js .
+```
+
+The final `.` selects the local extension's HTML builder. Omit it to use the standalone
+version. The script creates `demo/kdtree.js.html` and refuses to overwrite an existing file.
+
 ## Current Scope
 
 - Opens a source file in a VS Code custom editor.
