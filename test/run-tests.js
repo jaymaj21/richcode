@@ -55,6 +55,14 @@ test('extractEditorInnerHtml reads the saved Spectral editor div', () => {
     assert.equal(extractEditorInnerHtml(html), 'abc<br/>def');
 });
 
+test('extractEditorInnerHtml preserves meaningful whitespace around SVG in saved layers', () => {
+    const content = '  \n<svg width="100" height="50"></svg>  \n';
+    const saved = '<div id="editor" class="editor" data-source-file="test.js">\n' + content
+        + '\n</div><script id="spectralweb-metadata"></script>';
+    assert.equal(extractEditorInnerHtml(saved), content);
+    assert.equal(extractEditorInnerHtml(saved.replace(/\n/g, '\r\n')), content.replace(/\n/g, '\r\n'));
+});
+
 test('extractTextWithLineBreaks follows html2text block and br rules', () => {
     const root = el('DIV', [
         text('alpha'),

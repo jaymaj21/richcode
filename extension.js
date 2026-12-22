@@ -789,11 +789,16 @@ function textToSpectralHtml(text) {
 }
 
 function extractEditorInnerHtml(html) {
-    const match = html.match(/<div\b[^>]*id=["']editor["'][^>]*>([\s\S]*)<\/div>\s*(?:<script\b|<\/body>|<\/html>|$)/i);
+    const match = String(html || '').match(/(<div\b[^>]*id=["']editor["'][^>]*>)([\s\S]*)<\/div>\s*(?:<script\b|<\/body>|<\/html>|$)/i);
     if (!match) {
         return null;
     }
-    return match[1].trim();
+    // Spectral writes one framing newline on either side of the editor markup.
+    // Remove only those newlines so inline SVGs and adjacent whitespace round-trip.
+    if (/\bdata-source-file\s*=/.test(match[1]) && /^\r?\n/.test(match[2]) && /\r?\n$/.test(match[2])) {
+        return match[2].replace(/^\r?\n/, '').replace(/\r?\n$/, '');
+    }
+    return match[2].trim();
 }
 
 function buildSpectralHtmlDocument({ sourceFileName, sourceUri, plainText, editorHtml }) {
@@ -831,6 +836,7 @@ function spectralInlineStyle() {
     return `<style id="inline-style">
 body { font-family: Arial, sans-serif; margin: 20px; background: #e3e3e3; color: #111111; }
 .editor { font-family: Consolas, "Courier New", monospace; font-size: medium; border: 1px solid #ccc; min-height: 600px; padding: 10px; margin-top: 5px; outline: none; width: 100%; box-sizing: border-box; overflow: auto; white-space: pre-wrap; word-break: break-word; overflow-wrap: break-word; background: #e3e3e3; color: #111111; }
+.editor svg { max-width: 100%; height: auto; }
 abbrev { text-decoration: underline dotted #888; text-underline-offset: 2px; cursor: help; }
 .line-number { font-family: monospace; color: #777; margin-right: 0.5em; user-select: none; }
 .image-button-reveal { display: inline-block; padding: 2px 6px; margin: 0 2px; border: 1px solid #888; border-radius: 4px; background: #eee; color: #111; cursor: pointer; font: 12px/1 Arial, sans-serif; }
@@ -926,11 +932,25 @@ document.addEventListener('DOMContentLoaded', function() {
   });
   hydrateEmbeddedVideoSources(document.getElementById('editor'));
 });
+function selectLinkTargetRange(range, element) {
+    const targetId = element.getAttribute('data-spectral-link-target');
+    const label = targetId && element.closest('text');
+    if (label) {
+        const parts = Array.from(label.querySelectorAll('[data-spectral-link-target]'))
+            .filter(part => part.getAttribute('data-spectral-link-target') === targetId);
+        if (parts.length) {
+            range.setStartBefore(parts[0]);
+            range.setEndAfter(parts[parts.length - 1]);
+            return;
+        }
+    }
+    range.selectNode(element);
+}
 function selectText(containerid) {
   var element = document.getElementById(containerid);
   if (!element) return;
   var range = document.createRange();
-  range.selectNode(element);
+  selectLinkTargetRange(range, element);
   window.getSelection().removeAllRanges();
   window.getSelection().addRange(range);
   element.scrollIntoView();

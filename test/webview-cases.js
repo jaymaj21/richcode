@@ -39,6 +39,98 @@
             await tick();
             if ($('status').textContent.includes('JS Cmd error:')) throw Error($('status').textContent);
         };
+        api.setEditorHtml('<span id="diagram-pair" contenteditable="false" style="display:flex;flex-wrap:wrap;width:600px;gap:12px">'
+            + '<span style="display:block;flex:1 1 240px;min-width:0"><svg xmlns="http://www.w3.org/2000/svg"'
+            + ' viewBox="0 0 528 354" width="528" height="354" style="display:block;width:100%;max-width:100%;height:auto">'
+            + '<text x="20" y="35">sample</text></svg></span>'
+            + '<span style="display:block;flex:1 1 240px;min-width:0"><svg xmlns="http://www.w3.org/2000/svg"'
+            + ' viewBox="0 0 528 354" width="528" height="354" style="display:block;width:100%;max-width:100%;height:auto">'
+            + '<text x="20" y="35">sample</text></svg></span></span>');
+        const pair = $('diagram-pair');
+        const diagrams = [...pair.querySelectorAll('svg')];
+        const initialWidth = diagrams.map(svg => svg.getBoundingClientRect().width);
+        const initialGeometry = diagrams.map(svg => [svg.getAttribute('viewBox'), svg.getAttribute('width'), svg.getAttribute('style')]);
+        getSelection().selectAllChildren(diagrams[0].querySelector('text'));
+        diagrams[0].querySelector('text').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        check(pair.children.length === 2 && initialWidth.every((width, index) =>
+            Math.abs(diagrams[index].getBoundingClientRect().width - width) < 1)
+            && diagrams.every((svg, index) => JSON.stringify([svg.getAttribute('viewBox'), svg.getAttribute('width'), svg.getAttribute('style')])
+                === JSON.stringify(initialGeometry[index])),
+            'SVG double-click highlighting preserves the two-column layout and display size');
+        check(diagrams.every(svg => svg.querySelector('tspan[data-spectral-svg-hl]')), 'SVG text still highlights');
+        const editedLabel = diagrams[0].querySelector('text');
+        const editedSpan = editedLabel.querySelector('tspan');
+        const labelBefore = editedLabel.outerHTML;
+        const altClick = node => node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, altKey: true }));
+        altClick(editedSpan);
+        let dialog = $('input-popup-modal');
+        check(dialog?.querySelector('input')?.value === 'sample', 'Alt-click edits SVG text inside a noneditable diagram wrapper');
+        dialog.querySelector('input').value = 'cancelled';
+        dialog.querySelector('button[type="button"]').click();
+        check(editedLabel.outerHTML === labelBefore, 'Cancel preserves the SVG label');
+        altClick(editedSpan);
+        dialog = $('input-popup-modal');
+        dialog.querySelector('input').value = 'updated <label>';
+        dialog.querySelector('button[type="submit"]').click();
+        check(editedSpan.textContent === 'updated <label>' && editedLabel.querySelector('tspan') === editedSpan
+            && editedSpan.hasAttribute('data-spectral-svg-hl') && initialWidth.every((width, i) => Math.abs(diagrams[i].getBoundingClientRect().width - width) < 1),
+            'SVG label edit preserves highlights, SVG markup and display size');
+        key(editor, 's', { ctrlKey: true });
+        const svgEditSave = messages.filter(message => message.type === 'saveAll').at(-1);
+        check(svgEditSave.editorHtml.includes('updated &lt;label&gt;') && !svgEditSave.plainText.includes('updated'), 'Edited SVG text is saved only in the rich layer');
+        await command('undo()');
+        check(editor.querySelector('svg text').outerHTML === labelBefore, 'SVG text editing supports undo');
+        const svgLinkFixture = '<p id="code-target">source code</p>'
+            + '<svg xmlns="http://www.w3.org/2000/svg" width="360" height="85">'
+            + '<text x="8" y="20">before <tspan fill="red">link</tspan> label after</text>'
+            + '<text x="8" y="40">pre <tspan font-weight="bold">SVG</tspan> target post</text>'
+            + '<text x="8" y="60">website</text></svg><p>jump to svg</p>';
+        api.setEditorHtml(svgLinkFixture);
+        const selectLinkText = (start, startOffset, end, endOffset) => {
+            const range = document.createRange();
+            range.setStart(start, startOffset);
+            range.setEnd(end, endOffset);
+            getSelection().removeAllRanges();
+            getSelection().addRange(range);
+            editor.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        };
+        selectLinkText(editor.querySelector('#code-target').firstChild, 0, editor.querySelector('#code-target').firstChild, 11);
+        $('set-target').click();
+        let labels = editor.querySelectorAll('svg text');
+        selectLinkText(labels[0].querySelector('tspan').firstChild, 0, labels[0].lastChild, 6);
+        $('link-target').click();
+        let links = labels[0].querySelectorAll('a[data-select-id]');
+        check(links.length === 2 && [...links].every(anchor => anchor.namespaceURI === 'http://www.w3.org/2000/svg')
+            && [...links].map(anchor => anchor.textContent).join('') === 'link label'
+            && labels[0].textContent === 'before link label after' && labels[0].querySelector('tspan').getAttribute('fill') === 'red',
+            'SVG internal link spans preserve neighboring text and formatting');
+        links[1].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        check(getSelection().toString() === 'source code', 'Clicking SVG text follows a code target');
+
+        selectLinkText(labels[1].querySelector('tspan').firstChild, 0, labels[1].lastChild, 7);
+        $('set-target').click();
+        const targetParts = labels[1].querySelectorAll('tspan[data-spectral-link-target]');
+        check(targetParts.length === 2 && targetParts[0].id && !targetParts[1].id, 'SVG target has one ID across styled fragments');
+        const codeLink = editor.querySelector('p:last-child').firstChild;
+        selectLinkText(codeLink, 0, codeLink, codeLink.length);
+        $('link-target').click();
+        editor.querySelector('p:last-child a').click();
+        check(getSelection().toString() === 'SVG target', 'Code hyperlink selects the entire SVG target');
+        const website = labels[2].firstChild;
+        selectLinkText(website, 0, website, website.length);
+        await command('xlink("https://example.com/")');
+        check(labels[2].querySelector('a')?.getAttribute('href') === 'https://example.com/'
+            && labels[2].querySelector('a')?.getAttribute('target') === '_blank', 'SVG external hyperlinks use SVG anchors');
+        const reopenedSvgLinks = api.getEditorHtml();
+        api.setEditorHtml(reopenedSvgLinks);
+        editor.querySelector('svg a[data-select-id]').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        check(getSelection().toString() === 'source code', 'SVG hyperlinks remain clickable after reload');
+        editor.querySelector('p:last-child a').click();
+        check(getSelection().toString() === 'SVG target', 'SVG target grouping survives reload');
+        key(editor, 's', { ctrlKey: true });
+        const linkedSave = messages.filter(message => message.type === 'saveAll').at(-1);
+        check(linkedSave?.plainText === 'source code\njump to svg' && linkedSave.editorHtml.includes('data-spectral-link-target'),
+            'SVG hyperlink text stays in the rich layer');
         api.setEditorHtml('<span class="highlight1">let </span>'
             + '<span style="background-color:rgb(240,160,80)">x = 1;</span>'
             + '<svg xmlns="http://www.w3.org/2000/svg"><text><tspan data-spectral-svg-hl="1" stroke="#ffaabb">label</tspan></text></svg>'

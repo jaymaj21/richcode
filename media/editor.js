@@ -237,6 +237,10 @@
         scheduleSend();
     });
 
+    for (const id of ['set-target', 'link-target', 'external-link']) {
+        document.getElementById(id).addEventListener('mousedown', event => event.preventDefault());
+    }
+
     document.getElementById('set-target').addEventListener('click', () => {
         target();
     });
@@ -407,6 +411,7 @@
     });
 
     editor.addEventListener('click', handleUuidPickClick, true);
+    editor.addEventListener('click', handleSvgTextEditClick, true);
     editor.addEventListener('input', scheduleSend);
     editor.addEventListener('copy', handleEditorCopy);
     editor.addEventListener('paste', handleEditorPaste);
@@ -2271,6 +2276,66 @@
     }
 
     function add_svg_text() { return svgtext(); }
+    function edit_svg_text(target = window.getSelection()?.anchorNode) {
+        const editor = document.getElementById('editor');
+        const element = typeof target === 'string' ? document.getElementById(target)
+            : target?.nodeType === Node.ELEMENT_NODE ? target : target?.parentElement;
+        const label = element?.closest('text');
+        if (!label || label.namespaceURI !== 'http://www.w3.org/2000/svg' || !editor.contains(label)) {
+            setStatus('Alt-click an inline SVG text label to edit it.');
+            return false;
+        }
+
+        const nodes = [];
+        const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (node.data.trim() && node.parentElement.closest('text') === label &&
+                !node.parentElement.closest('title, desc, style, script, metadata')) nodes.push(node);
+        }
+        if (!nodes.length) return false;
+        const originals = nodes.map(node => node.data);
+        const fields = originals.map((value, index) => ({
+            name: 'svg-text-' + index,
+            label: originals.length === 1 ? 'Text' : 'Text segment ' + (index + 1),
+            value,
+            multiline: /[\r\n]/.test(value)
+        }));
+        showInputDialog('Edit SVG text', fields, (...values) => {
+            if (!editor.contains(label) || nodes.some((node, index) => !label.contains(node) || node.data !== originals[index])) {
+                setStatus('SVG text changed while the dialog was open. Please reopen it.');
+                return;
+            }
+            if (values.every((value, index) => value === originals[index])) return;
+            saveSnapshot();
+            nodes.forEach((node, index) => { node.data = values[index]; });
+            // Imported highlights can have separate SVG background rectangles.
+            for (const span of label.querySelectorAll('[data-spectral-svg-hl-rect-id]')) {
+                const id = span.getAttribute('data-spectral-svg-hl-rect-id');
+                const rect = label.ownerSVGElement.querySelector('rect[data-spectral-svg-hl-rect-id="' + CSS.escape(id) + '"]');
+                if (!rect) continue;
+                try {
+                    const box = span.getBBox();
+                    rect.setAttribute('x', String(box.x - 1.5));
+                    rect.setAttribute('y', String(box.y - 1));
+                    rect.setAttribute('width', String(box.width + 3));
+                    rect.setAttribute('height', String(box.height + 2));
+                } catch (_) { /* A hidden label may not have a bounding box. */ }
+            }
+            scheduleSend();
+            setStatus('SVG text edited.');
+        });
+        return true;
+    }
+
+    function handleSvgTextEditClick(event) {
+        if (!event.altKey || event.ctrlKey || event.metaKey || event.button !== 0 || !event.target.closest('text')) return;
+        if (edit_svg_text(event.target)) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        }
+    }
+
     function delete_svg_text() {
         return pickSvg('Click the SVG label to delete', (svg, event) => {
             const label = event.target.closest('text');
@@ -3843,6 +3908,7 @@
                     ['svgrotate(90) / svgscale(2)', 'Rotate counterclockwise or scale all inline diagrams. Undo restores the snapshot.'],
                     ['svg2clipboard() / savesvg()', 'Copy SVG markup or choose a file for export. Multiple diagrams are stacked.'],
                     ['svgtext("label") / delete_svg_text()', 'Click an inline SVG to place or remove a text label.'],
+                    ['edit_svg_text()', 'Edit selected SVG text, or Alt-click any inline SVG label to edit it.'],
                     ['delgraphics() / delgraphics_included()', 'Pick two corners to delete overlapping or fully enclosed SVG graphics. Escape cancels.'],
                     ['F8 / F9', 'Collect clicked tokens on the clipboard / annotate the nearest image. Escape cancels picking.'],
                     ['wordbridge(" -.")', 'Customize double-click token connectors. Choose a preset under Options to reset.'],
@@ -8029,11 +8095,16 @@
         if (!root) return { removedEmptySpans: 0, unwrappedPlainSpans: 0, mergedSpans: 0 };
 
         const stats = { removedEmptySpans: 0, unwrappedPlainSpans: 0, mergedSpans: 0 };
-        const isInertPlainSpan = span =>
+        const isInlineTextSpan = span =>
             span.tagName === 'SPAN' &&
+            !span.closest('svg') &&
+            !span.querySelector('svg, img, picture, audio, video, canvas, object, embed, iframe, button, input, textarea, select, table, [contenteditable]') &&
+            getComputedStyle(span).display === 'inline';
+        const isInertPlainSpan = span =>
+            isInlineTextSpan(span) &&
             span.attributes.length === 0;
         const isMergeableSpan = span =>
-            span.tagName === 'SPAN' &&
+            isInlineTextSpan(span) &&
             !span.id &&
             !span.getAttributeNames().some(name => name.startsWith('data-') || name.startsWith('on')) &&
             span.getAttributeNames().every(name => name === 'class' || name === 'style');
@@ -8778,6 +8849,72 @@
       }
     }
 
+    function wrapSvgTextSelection(range, tag, attributes) {
+        const svgNamespace = 'http://www.w3.org/2000/svg';
+        const container = range.commonAncestorContainer;
+        const element = container.nodeType === Node.ELEMENT_NODE ? container : container.parentElement;
+        if (!element.closest('svg') && !element.querySelector('svg')) return undefined;
+
+        const parts = [];
+        const walker = document.createTreeWalker(document.getElementById('editor'), NodeFilter.SHOW_TEXT);
+        let node;
+        while ((node = walker.nextNode())) {
+            if (node.parentElement.namespaceURI !== svgNamespace || !node.parentElement.closest('text') ||
+                !range.intersectsNode(node)) continue;
+            const start = node === range.startContainer ? range.startOffset : 0;
+            const end = node === range.endContainer ? range.endOffset : node.length;
+            if (start < end) parts.push({ node, start, end });
+        }
+        if (!parts.length && !element.closest('svg')) return undefined;
+
+        // Keep the SVG text and positioning attributes on their existing ancestors.
+        // Multiple fragments share a target id but only the first has the SVG id.
+        const textElement = parts[0]?.node.parentElement.closest('text');
+        if (!textElement || parts.some(part => part.node.parentElement.closest('text') !== textElement)
+            || parts.map(part => part.node.data.slice(part.start, part.end)).join('') !== range.toString()) {
+            setStatus('Select text within one SVG text label.');
+            return null;
+        }
+        if (tag === 'a' && parts.some(part => part.node.parentElement.closest('a'))) {
+            setStatus('The selected SVG text already contains a hyperlink.');
+            return null;
+        }
+
+        const wrappers = [];
+        for (const [index, part] of parts.entries()) {
+            const wrapper = document.createElementNS(svgNamespace, tag);
+            for (const [name, value] of Object.entries(attributes)) {
+                if (name !== 'id' || index === 0) wrapper.setAttribute(name, value);
+            }
+            if (tag === 'tspan') wrapper.setAttribute('data-spectral-link-target', attributes.id);
+            if (tag === 'a') {
+                wrapper.setAttribute('text-decoration', 'underline');
+                wrapper.style.cursor = 'pointer';
+            }
+            const segment = document.createRange();
+            segment.setStart(part.node, part.start);
+            segment.setEnd(part.node, part.end);
+            segment.surroundContents(wrapper);
+            wrappers.push(wrapper);
+        }
+        return wrappers;
+    }
+
+    function selectLinkTargetRange(range, element) {
+        const targetId = element.getAttribute('data-spectral-link-target');
+        const label = targetId && element.closest('text');
+        if (label) {
+            const parts = Array.from(label.querySelectorAll('[data-spectral-link-target]'))
+                .filter(part => part.getAttribute('data-spectral-link-target') === targetId);
+            if (parts.length) {
+                range.setStartBefore(parts[0]);
+                range.setEndAfter(parts[parts.length - 1]);
+                return;
+            }
+        }
+        range.selectNode(element);
+    }
+
     function target(optionalId) {
         if (!savedEditorRange) {
             setStatus('No selection saved to mark as target.');
@@ -8791,6 +8928,14 @@
         }
 
         const id = optionalId || generateRandomId();
+        const svgTargets = wrapSvgTextSelection(range, 'tspan', { id });
+        if (svgTargets === null) return;
+        if (svgTargets) {
+            lastTargetId = id;
+            setStatus(`Target set with id: ${id}`);
+            scheduleSend();
+            return;
+        }
         const span = document.createElement('span');
         span.id = id;
         span.textContent = range.toString();
@@ -8899,6 +9044,14 @@
             return;
         }
 
+        const svgLinks = wrapSvgTextSelection(range, 'a', { href: `#${targetId}`, 'data-select-id': targetId });
+        if (svgLinks === null) return;
+        if (svgLinks) {
+            svgLinks.forEach(anchor => anchor.addEventListener('click', internalLinkClickHandler));
+            setStatus(`Link created to target id: ${targetId}`);
+            scheduleSend();
+            return;
+        }
         const anchor = document.createElement('a');
         anchor.href = `#${targetId}`;
         anchor.setAttribute('data-select-id', targetId);
@@ -8924,6 +9077,13 @@
             }
 
             const range = savedEditorRange.cloneRange();
+            const svgLinks = wrapSvgTextSelection(range, 'a', { href: url, target: '_blank', rel: 'noopener noreferrer' });
+            if (svgLinks === null) return;
+            if (svgLinks) {
+                setStatus(`External link created to: ${url}`);
+                scheduleSend();
+                return;
+            }
             const anchor = document.createElement('a');
             anchor.href = url;
             anchor.target = '_blank';
@@ -8957,7 +9117,7 @@
         }
 
         const range = document.createRange();
-        range.selectNode(element);
+        selectLinkTargetRange(range, element);
         const selection = window.getSelection();
         selection.removeAllRanges();
         selection.addRange(range);

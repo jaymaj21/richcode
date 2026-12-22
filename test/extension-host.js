@@ -8,6 +8,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { sendCommand } = require('../cmd_client');
 const { SpectralWebEditorProvider } = require('../extension');
+const { extractEditorInnerHtml } = require('../lib/spectralwebCore');
 
 async function until(predicate, description) {
     for (let i = 0; i < 200; i++) {
@@ -23,7 +24,14 @@ exports.run = async () => {
     const companion = source.fsPath + '.html';
     const initial = 'class Fixture {}';
     const edited = 'class Changed {}';
-    const layer = '<b>class Changed {}</b><img alt="diagram">';
+    const layer = '  <b>class Changed {}</b><img alt="diagram">'
+        + '<span id="svg-layout" style="display:flex;flex-wrap:wrap;gap:12px;width:540px">'
+        + '<span style="display:block;flex:1 1 230px;min-width:0"><svg xmlns="http://www.w3.org/2000/svg"'
+        + ' width="528" height="354" viewBox="0 0 528 354" style="display:block;width:100%;height:auto">'
+        + '<g transform="translate(12 8) scale(.75)"><text x="12" y="25">first</text></g></svg></span>'
+        + '<span style="display:block;flex:1 1 230px;min-width:0"><svg xmlns="http://www.w3.org/2000/svg"'
+        + ' width="528" height="354" viewBox="0 0 528 354" style="display:block;width:100%;height:auto">'
+        + '<text x="12" y="25">second</text></svg></span></span>  ';
     const proto = SpectralWebEditorProvider.prototype;
     const render = proto.getWebviewHtml;
     const originalSave = proto.saveDocumentAndRichLayer;
@@ -53,7 +61,7 @@ exports.run = async () => {
         const nonce = page.match(/<script nonce="([^"]+)"/)[1];
         const script = (first ? 'Spectral.setEditorHtml(' + JSON.stringify(layer) + ');' : '')
             + 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"s",ctrlKey:true,bubbles:true}));'
-            + (first ? 'Spectral.startCmdServer(' + port + ').catch(console.error);' : '');
+            + 'Spectral.startCmdServer(' + port + ').catch(console.error);' ;
         return page.replace('</body>', () => '<script nonce="' + nonce + '">' + script + '</script></body>');
     };
     try {
@@ -102,6 +110,29 @@ exports.run = async () => {
         assert.match(await raw('save()'), /^Error: Intentional test save failure/);
         assert.equal(await fs.readFile(source.fsPath, 'utf8'), edited);
         failRemoteSave = false;
+        if (process.env.SPECTRAL_SVG_LAYOUT_FIXTURE) {
+            const sample = extractEditorInnerHtml(await fs.readFile(process.env.SPECTRAL_SVG_LAYOUT_FIXTURE, 'utf8'));
+            assert.ok(sample && sample.includes('<svg'), 'SVG layout fixture contains the rich editor');
+            await remote('setEditorHTML(getHtml() + ' + JSON.stringify(sample) + ')');
+        }
+        const measure = `(() => {
+            const editor = document.getElementById('editor');
+            const origin = editor.getBoundingClientRect();
+            return Array.from(editor.querySelectorAll('svg')).map(svg => {
+                const rect = svg.getBoundingClientRect();
+                return {
+                    id: svg.id, style: svg.getAttribute('style'), width: svg.getAttribute('width'),
+                    height: svg.getAttribute('height'), viewBox: svg.getAttribute('viewBox'),
+                    transforms: Array.from(svg.querySelectorAll('[transform]')).map(node => node.getAttribute('transform')),
+                    parentStyle: svg.parentElement.getAttribute('style'),
+                    parentDisplay: getComputedStyle(svg.parentElement.parentElement).display,
+                    viewport: [rect.width, rect.height, rect.x - origin.x + editor.scrollLeft,
+                        rect.y - origin.y + editor.scrollTop]
+                };
+            });
+        })()`;
+        const geometryBefore = JSON.parse(await remote(measure));
+        assert.ok(geometryBefore.length >= 2 && geometryBefore.every(svg => svg.viewport[0] > 0 && svg.viewport[1] > 0));
         const saved = JSON.parse(await remote('save()'));
         assert.equal(saved.sourceUri, source.toString());
         assert.equal(saved.companionUri, vscode.Uri.file(companion).toString());
@@ -119,6 +150,23 @@ exports.run = async () => {
         assert.equal(renders, 2);
         assert.equal(receipts.at(-1).editorHtml, reopenedLayer);
         assert.equal(receipts.at(-1).plainText, reopenedText);
+        await until(async () => {
+            try { return (await remote('getDocumentInfo()')).includes('Fixture.java'); }
+            catch { return false; }
+        }, 'reopened TCP command server is ready');
+        const geometryAfter = JSON.parse(await remote(measure));
+        assert.equal(geometryAfter.length, geometryBefore.length);
+        geometryBefore.forEach((before, index) => {
+            const after = geometryAfter[index];
+            const { viewport: beforeViewport, ...beforeAttributes } = before;
+            const { viewport: afterViewport, ...afterAttributes } = after;
+            assert.deepEqual(afterAttributes, beforeAttributes, 'SVG dimensions and layout attributes survived disk round trip');
+            beforeViewport.forEach((value, axis) => {
+                assert.ok(Math.abs(value - afterViewport[axis]) < 1.1,
+                    'SVG ' + (before.id || index) + ' viewport changed: ' + beforeViewport + ' → ' + afterViewport);
+            });
+        });
+        console.log('PASS: ' + geometryBefore.length + ' SVGs retain their rendered sizes, positions, transforms, and layout after reopening.');
         await close();
         console.log('PASS: registered custom editor, saved source and companion, reopened matching rich markup.');
         console.log('PASS: real TCP file insertion, inspection, errors, acknowledged save and reopen.');
