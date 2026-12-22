@@ -73,7 +73,7 @@
 }
 
 /* Invert the rendered view so saved markup and custom swatch values stay intact. */
-:root { --spectral-background: #e3e3e3; }
+:root { --spectral-background: #e3e3e3; --spectral-editor-font: Consolas, "Courier New", monospace; }
 
 :root.spectral-dark {
     background: var(--spectral-background);
@@ -348,7 +348,7 @@ label {
     overflow-wrap: break-word;
     overflow: auto;
     tab-size: 4;
-    font-family: Consolas, "Courier New", monospace;
+    font-family: var(--spectral-editor-font);
     font-size: medium;
     line-height: 1.45;
 }
@@ -423,7 +423,7 @@ label {
     padding: 10px;
     overflow: auto;
     white-space: pre-wrap;
-    font-family: "Courier New", Courier, monospace;
+    font-family: var(--spectral-editor-font);
     font-size: 13px;
 }
 
@@ -678,9 +678,13 @@ abbrev {
 .help-popup pre {
     margin: 0;
     white-space: pre-wrap;
-    font-family: "Courier New", Courier, monospace;
+    font-family: var(--spectral-editor-font);
     font-size: 13px;
     line-height: 1.45;
+}
+
+.help-popup-body {
+    font-family: var(--spectral-editor-font);
 }
 
 .help-popup-body h3 {
@@ -700,7 +704,7 @@ abbrev {
 }
 
 .help-popup-body code {
-    font-family: "Courier New", Courier, monospace;
+    font-family: var(--spectral-editor-font);
 }
 
 .input-popup-overlay {
@@ -741,7 +745,7 @@ abbrev {
     background: var(--spectral-background);
     color: #111111;
     border: 1px solid var(--vscode-input-border, var(--vscode-panel-border, #777777));
-    font-family: var(--vscode-editor-font-family, Consolas, monospace);
+    font-family: var(--spectral-editor-font);
 }
 
 .input-popup-actions {
@@ -808,7 +812,7 @@ abbrev {
     background: transparent;
     color: inherit;
     text-align: left;
-    font-family: "Courier New", Courier, monospace;
+    font-family: var(--spectral-editor-font);
     font-size: 12px;
 }
 
@@ -870,7 +874,7 @@ abbrev {
     background: var(--spectral-background);
     color: #111111;
     border: 1px solid var(--vscode-input-border, var(--vscode-panel-border, #777777));
-    font-family: "Courier New", Courier, monospace;
+    font-family: var(--spectral-editor-font);
 }
 
 .popup-text-search-controls {
@@ -926,7 +930,7 @@ abbrev {
     color: #111111;
     padding: 6px;
     margin: 0 0 8px;
-    font-family: "Courier New", Courier, monospace;
+    font-family: var(--spectral-editor-font);
     font-size: 13px;
     line-height: 1.35;
 }

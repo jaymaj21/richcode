@@ -834,8 +834,9 @@ ${editorHtml}
 
 function spectralInlineStyle() {
     return `<style id="inline-style">
+:root { --spectral-editor-font: Consolas, "Courier New", monospace; }
 body { font-family: Arial, sans-serif; margin: 20px; background: #e3e3e3; color: #111111; }
-.editor { font-family: Consolas, "Courier New", monospace; font-size: medium; border: 1px solid #ccc; min-height: 600px; padding: 10px; margin-top: 5px; outline: none; width: 100%; box-sizing: border-box; overflow: auto; white-space: pre-wrap; word-break: break-word; overflow-wrap: break-word; background: #e3e3e3; color: #111111; }
+.editor { font-family: var(--spectral-editor-font); font-size: medium; border: 1px solid #ccc; min-height: 600px; padding: 10px; margin-top: 5px; outline: none; width: 100%; box-sizing: border-box; overflow: auto; white-space: pre-wrap; word-break: break-word; overflow-wrap: break-word; background: #e3e3e3; color: #111111; }
 .editor svg { max-width: 100%; height: auto; }
 abbrev { text-decoration: underline dotted #888; text-underline-offset: 2px; cursor: help; }
 .line-number { font-family: monospace; color: #777; margin-right: 0.5em; user-select: none; }
@@ -852,7 +853,7 @@ video { max-width: 100%; background: #000; }
 .highlight7 { background-color: #e3e3e3; }
 .spectral-attachment { color: blue; text-decoration: underline; cursor: pointer; }
 #textPopup { display: none; position: fixed; top: 15%; left: 50%; transform: translateX(-50%); width: min(760px, calc(100vw - 32px)); background: #fffef8; color: #111111; border: 1px solid #777; box-shadow: 0 2px 18px rgba(0,0,0,0.35); padding: 10px; z-index: 10; }
-#popupTextarea { box-sizing: border-box; width: 100%; height: 260px; resize: vertical; margin-bottom: 8px; font-family: "Courier New", Courier, monospace; }
+#popupTextarea { box-sizing: border-box; width: 100%; height: 260px; resize: vertical; margin-bottom: 8px; font-family: var(--spectral-editor-font); }
 #imageViewerPopup { display: none; position: fixed; inset: 24px; background: #fff; color: #111; border: 1px solid #777; box-shadow: 0 2px 18px rgba(0,0,0,0.35); z-index: 11; }
 .image-viewer-header { padding: 6px 10px; border-bottom: 1px solid #ddd; }
 #imageViewerBody { height: calc(100% - 42px); display: flex; align-items: center; justify-content: center; overflow: auto; background: #f8f8f8; }
@@ -867,7 +868,81 @@ var Base64 = {
   decode: function(input) { try { return decodeURIComponent(escape(atob(input || ''))); } catch (err) { return ''; } }
 };
 var textPopupCallback = null;
+let activeSpeech = null;
+
+function setSpeechButtonState(targetId, speaking) {
+    const button = targetId && document.getElementById(targetId + '-read-aloud');
+    if (button) {
+        button.textContent = speaking ? 'Stop reading' : 'Read aloud';
+        button.setAttribute('aria-pressed', String(speaking));
+    }
+    const stopButton = document.getElementById('stopSpeakingBtn');
+    if (stopButton) stopButton.style.display = speaking ? 'block' : 'none';
+}
+
+function reportSpeechStatus(message) {
+    if (typeof setStatus === 'function') setStatus(message);
+}
+
+function cancelSpeech() {
+    const previous = activeSpeech;
+    activeSpeech = null;
+    if (previous) setSpeechButtonState(previous.targetId, false);
+    window.speechSynthesis?.cancel();
+}
+
+function speakText(text, targetId = '') {
+    text = String(text || '').trim();
+    if (!text) {
+        reportSpeechStatus('No text to read aloud.');
+        return;
+    }
+    if (!window.speechSynthesis || typeof SpeechSynthesisUtterance !== 'function') {
+        reportSpeechStatus('Speech synthesis is not available.');
+        return;
+    }
+    cancelSpeech();
+    const utterance = new SpeechSynthesisUtterance(text);
+    const run = { utterance, targetId };
+    activeSpeech = run;
+    setSpeechButtonState(targetId, true);
+    const finish = message => {
+        if (activeSpeech !== run) return;
+        activeSpeech = null;
+        setSpeechButtonState(targetId, false);
+        reportSpeechStatus(message);
+    };
+    utterance.onend = () => finish('Finished reading aloud.');
+    utterance.onerror = () => finish('Could not read the text aloud.');
+    try {
+        window.speechSynthesis.speak(utterance);
+        reportSpeechStatus('Reading aloud.');
+    } catch (_) {
+        finish('Could not read the text aloud.');
+    }
+}
+
+function togglePopupSpeech(targetId) {
+    if (activeSpeech?.targetId === targetId) {
+        stopSpeaking();
+        return;
+    }
+    const target = document.getElementById(targetId);
+    if (!target) return;
+    speakText(target.matches('textarea,input') ? target.value : (target.innerText || target.textContent), targetId);
+}
+
+function stopSpeaking() {
+    cancelSpeech();
+    reportSpeechStatus('Speech stopped.');
+}
+
+function stopPopupSpeech(targetId) {
+    if (activeSpeech?.targetId === targetId) stopSpeaking();
+}
+
 function showTextPopup(callback, heading, initialText) {
+  stopPopupSpeech('popupTextarea');
   textPopupCallback = callback;
   document.getElementById('popupTextAreaHeading').innerText = heading || '';
   document.getElementById('popupTextarea').value = initialText || '';
@@ -879,7 +954,7 @@ function submitTextPopup() {
   closeTextPopup();
   if (textPopupCallback) textPopupCallback(text);
 }
-function closeTextPopup() { document.getElementById('textPopup').style.display = 'none'; }
+function closeTextPopup() { stopPopupSpeech('popupTextarea'); document.getElementById('textPopup').style.display = 'none'; }
 function showImageFromButton(btn) {
   var html = Base64.decode(btn.getAttribute('data-imghtml') || '');
   var viewer = document.getElementById('imageViewerPopup');
@@ -963,6 +1038,7 @@ function textPopupHtml() {
   <div id="popupTextAreaHeading">Note</div>
   <textarea id="popupTextarea"></textarea>
   <div>
+    <button type="button" id="popupTextarea-read-aloud" title="Read the popup text aloud; click again to stop" aria-pressed="false" onclick="togglePopupSpeech('popupTextarea')">Read aloud</button>
     <button type="button" onclick="submitTextPopup()">OK</button>
     <button type="button" onclick="closeTextPopup()">Cancel</button>
   </div>

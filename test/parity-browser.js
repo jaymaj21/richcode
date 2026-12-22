@@ -55,15 +55,37 @@ async function run() {
                 + '<svg xmlns="http://www.w3.org/2000/svg"><text>'
                 + '<tspan id="svg-dest" data-spectral-link-target="svg-dest">SVG</tspan>'
                 + '<tspan data-spectral-link-target="svg-dest"> target</tspan></text></svg>'
+                + '<button class="note-button" data-message="bm90ZQ==">N</button>'
         });
         const verifyCompanionLinks = function () {
             const result = document.createElement('output');
             result.id = 'test-result';
             document.body.append(result);
             document.querySelector('#editor a').click();
-            result.textContent = getSelection().toString() === 'SVG target'
-                ? 'PASS: exported HTML follows a multipart SVG target'
-                : 'FAIL: exported HTML did not select the whole SVG target';
+            if (getSelection().toString() !== 'SVG target') {
+                result.textContent = 'FAIL: exported HTML did not select the whole SVG target';
+                return;
+            }
+            let utterance, cancelled = 0;
+            Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: {
+                speak: value => { utterance = value; }, cancel: () => { cancelled++; }
+            } });
+            window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+            document.querySelector('#editor .note-button').click();
+            if (getComputedStyle(document.getElementById('popupTextarea')).fontFamily !== getComputedStyle(document.getElementById('editor')).fontFamily) {
+                result.textContent = 'FAIL: exported note popup does not use the editor font';
+                return;
+            }
+            const button = document.getElementById('popupTextarea-read-aloud');
+            button.click();
+            if (utterance?.text !== 'note' || button.getAttribute('aria-pressed') !== 'true') {
+                result.textContent = 'FAIL: exported note read-aloud failed';
+                return;
+            }
+            closeTextPopup();
+            result.textContent = cancelled === 2 && button.getAttribute('aria-pressed') === 'false'
+                ? 'PASS: exported HTML follows a multipart SVG target and reads notes aloud'
+                : 'FAIL: exported note speech did not stop';
         };
         await exercise('linked-companion', linkedCompanion.replace('</body>', () =>
             '<script>document.addEventListener("DOMContentLoaded", ' + verifyCompanionLinks.toString() + ');</script></body>'));
@@ -100,6 +122,35 @@ async function run() {
                     await new Promise(done => setTimeout(done, 10));
                 document.querySelector('#editor .note-button').click();
                 if (document.querySelector('#popupTextarea').value !== 'note') throw Error('Note did not reopen');
+                const defaultFont = getComputedStyle(editor).fontFamily;
+                for (const target of ['#popupTextarea', '#diffNotesBody', '#cmdHelpBody', '#searchResults1listing']) {
+                    if (getComputedStyle(document.querySelector(target)).fontFamily !== defaultFont) {
+                        throw Error('Standalone output popup did not use the default editor font: ' + target + ' [' + getComputedStyle(document.querySelector(target)).fontFamily + '] versus [' + defaultFont + ']');
+                    }
+                }
+                const spoken = [];
+                let cancelled = 0;
+                Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: {
+                    speak: utterance => spoken.push(utterance), cancel: () => { cancelled++; }
+                } });
+                window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+                const readButton = document.querySelector('#popupTextarea-read-aloud');
+                readButton.click();
+                if (spoken.at(-1).text !== 'note' || readButton.getAttribute('aria-pressed') !== 'true') throw Error('Standalone note read-aloud failed');
+                readButton.click();
+                if (cancelled !== 2 || readButton.getAttribute('aria-pressed') !== 'false') throw Error('Standalone note speech did not stop');
+                document.querySelector('#popupTextarea').value = 'Unsaved edit';
+                readButton.click();
+                if (spoken.at(-1).text !== 'Unsaved edit') throw Error('Standalone did not read current popup text');
+                spoken.at(-1).onerror();
+                if (readButton.getAttribute('aria-pressed') !== 'false') throw Error('Standalone speech error did not reset the control');
+                readButton.click();
+                document.querySelector('#popupTextCloseButton').click();
+                if (cancelled !== 5 || readButton.getAttribute('aria-pressed') !== 'false') throw Error('Standalone did not stop speech on popup close');
+                showTextPopup('Read-only text');
+                readButton.click();
+                if (spoken.at(-1).text !== 'Read-only text') throw Error('Standalone read-only popup speech failed');
+                closeTextPopup();
                 const selection = window.getSelection();
                 selection.collapse(editor, 0);
                 evaluateJsCommand('placeCursorAtEnd()');

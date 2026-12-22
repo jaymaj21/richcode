@@ -68,7 +68,7 @@
     let searchResultsPopup = null;
     let searchResultsTitle = null;
     let searchResultsList = null;
-    let speechRunId = 0;
+
     let diffNotesPopup = null;
     let diffNotesBody = null;
     let diffNotesGranularity = null;
@@ -1097,6 +1097,7 @@
             `<span id="${popupSearchControlId(targetId, 'count')}" class="popup-text-search-count"></span>`
         ].join('');
 
+        if (targetId !== 'popupTextarea') bar.appendChild(createPopupReadAloudButton(targetId));
         popup.insertBefore(bar, insertBefore || target);
 
         const input = document.getElementById(popupSearchControlId(targetId, 'input'));
@@ -4029,6 +4030,7 @@
         closeButton.type = 'button';
         closeButton.textContent = 'Close';
         closeButton.addEventListener('click', () => {
+            stopPopupSpeech('helpPopupBody');
             helpPopup.style.display = 'none';
         });
         header.appendChild(title);
@@ -4414,36 +4416,91 @@
     const markdownToHtml = spectralMarkdownToHtml;
 
     function speakSelection() {
-        const text = getSelectedTextInsideEditor().trim();
+        speakText(getSelectedTextInsideEditor());
+    }
+
+    let activeSpeech = null;
+
+    function setSpeechButtonState(targetId, speaking) {
+        const button = targetId && document.getElementById(targetId + '-read-aloud');
+        if (button) {
+            button.textContent = speaking ? 'Stop reading' : 'Read aloud';
+            button.setAttribute('aria-pressed', String(speaking));
+        }
+        const stopButton = document.getElementById('stopSpeakingBtn');
+        if (stopButton) stopButton.style.display = speaking ? 'block' : 'none';
+    }
+
+    function reportSpeechStatus(message) {
+        if (typeof setStatus === 'function') setStatus(message);
+    }
+
+    function cancelSpeech() {
+        const previous = activeSpeech;
+        activeSpeech = null;
+        if (previous) setSpeechButtonState(previous.targetId, false);
+        window.speechSynthesis?.cancel();
+    }
+
+    function speakText(text, targetId = '') {
+        text = String(text || '').trim();
         if (!text) {
-            setStatus('No selected text to speak.');
+            reportSpeechStatus('No text to read aloud.');
             return;
         }
-        if (!window.speechSynthesis) {
-            setStatus('Speech synthesis is not available in this webview.');
+        if (!window.speechSynthesis || typeof SpeechSynthesisUtterance !== 'function') {
+            reportSpeechStatus('Speech synthesis is not available.');
             return;
         }
-        window.speechSynthesis.cancel();
-        speechRunId += 1;
-        const runId = speechRunId;
+        cancelSpeech();
         const utterance = new SpeechSynthesisUtterance(text);
-        utterance.onend = () => {
-            if (runId === speechRunId) {
-                setStatus('Finished speaking selected text.');
-            }
+        const run = { utterance, targetId };
+        activeSpeech = run;
+        setSpeechButtonState(targetId, true);
+        const finish = message => {
+            if (activeSpeech !== run) return;
+            activeSpeech = null;
+            setSpeechButtonState(targetId, false);
+            reportSpeechStatus(message);
         };
-        window.speechSynthesis.speak(utterance);
-        setStatus('Speaking selected text.');
+        utterance.onend = () => finish('Finished reading aloud.');
+        utterance.onerror = () => finish('Could not read the text aloud.');
+        try {
+            window.speechSynthesis.speak(utterance);
+            reportSpeechStatus('Reading aloud.');
+        } catch (_) {
+            finish('Could not read the text aloud.');
+        }
+    }
+
+    function togglePopupSpeech(targetId) {
+        if (activeSpeech?.targetId === targetId) {
+            stopSpeaking();
+            return;
+        }
+        const target = document.getElementById(targetId);
+        if (!target) return;
+        speakText(target.matches('textarea,input') ? target.value : (target.innerText || target.textContent), targetId);
     }
 
     function stopSpeaking() {
-        if (!window.speechSynthesis) {
-            setStatus('Speech synthesis is not available in this webview.');
-            return;
-        }
-        speechRunId += 1;
-        window.speechSynthesis.cancel();
-        setStatus('Speech stopped.');
+        cancelSpeech();
+        reportSpeechStatus('Speech stopped.');
+    }
+
+    function stopPopupSpeech(targetId) {
+        if (activeSpeech?.targetId === targetId) stopSpeaking();
+    }
+
+    function createPopupReadAloudButton(targetId) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.id = targetId + '-read-aloud';
+        button.textContent = 'Read aloud';
+        button.title = 'Read the popup text aloud; click again to stop';
+        button.setAttribute('aria-pressed', 'false');
+        button.addEventListener('click', () => togglePopupSpeech(targetId));
+        return button;
     }
 
     function startRecording() {
@@ -6451,6 +6508,7 @@
         }
 
         ensureTextPopup();
+        stopPopupSpeech('popupTextarea');
         textPopupCallback = callback;
         popupHeading.textContent = heading || '';
         popupTextarea.value = initialText || '';
@@ -6593,6 +6651,7 @@
 
     function closeTextPopup() {
         ensureTextPopup();
+        stopPopupSpeech('popupTextarea');
         textPopup.style.display = 'none';
         popupTextarea.readOnly = false;
         if (textPopupOkButton) textPopupOkButton.style.display = '';
@@ -7337,6 +7396,7 @@
     }
 
     function closeDiffNotesPopup() {
+        stopPopupSpeech('diffNotesBody');
         if (diffNotesPopup) diffNotesPopup.style.display = 'none';
     }
 
@@ -7410,6 +7470,7 @@
         textPopupCloseButton.textContent = 'Cancel';
         textPopupCloseButton.addEventListener('click', closeTextPopup);
 
+        actions.appendChild(createPopupReadAloudButton('popupTextarea'));
         actions.appendChild(textPopupOkButton);
         actions.appendChild(textPopupCloseButton);
         textPopup.appendChild(actions);
@@ -9469,6 +9530,8 @@
 
         searchResultsList = document.createElement('div');
         searchResultsList.className = 'search-results-list';
+        searchResultsList.id = 'searchResultsList';
+        header.appendChild(createPopupReadAloudButton(searchResultsList.id));
 
         searchResultsPopup.appendChild(header);
         searchResultsPopup.appendChild(searchResultsList);
@@ -9477,6 +9540,7 @@
 
     function closeSearchResultsPopup() {
         if (searchResultsPopup) {
+            stopPopupSpeech('searchResultsList');
             searchResultsPopup.style.display = 'none';
         }
     }

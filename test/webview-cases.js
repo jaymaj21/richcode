@@ -26,6 +26,28 @@
             'Editor chrome uses the same gray as the editor');
         editor.querySelector('.note-button').click();
         check($('popupTextarea').value === 'note', 'reopened companion note');
+        check(getComputedStyle($('popupTextarea')).fontFamily === getComputedStyle(editor).fontFamily,
+            'Note and output popup uses the default editor font');
+        let spoken = [], cancelled = 0;
+        Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: {
+            speak: utterance => spoken.push(utterance), cancel: () => { cancelled++; }
+        } });
+        window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+        const readButton = $('popupTextarea-read-aloud');
+        readButton.click();
+        check(spoken.at(-1).text === 'note' && readButton.getAttribute('aria-pressed') === 'true', 'Note popup reads its contents aloud');
+        readButton.click();
+        check(cancelled === 2 && readButton.getAttribute('aria-pressed') === 'false', 'Popup read-aloud button stops speech');
+        $('popupTextarea').value = 'Unsaved note edit';
+        readButton.click();
+        check(spoken.at(-1).text === 'Unsaved note edit', 'Popup reads current unsaved text');
+        const oldUtterance = spoken.at(-1);
+        oldUtterance.onend();
+        check(readButton.getAttribute('aria-pressed') === 'false', 'Popup speech completion resets the button');
+        readButton.click();
+        $('textPopup').querySelector('.text-popup-actions button:last-child').click();
+        check(readButton.getAttribute('aria-pressed') === 'false' && cancelled === 5, 'Closing the note stops speech');
+        check(editor.querySelector('.note-button').getAttribute('data-message') === 'bm90ZQ==', 'Read-aloud does not alter saved note content');
         editor.focus();
         getSelection().setBaseAndExtent(editor.firstChild, 0, editor.firstChild, 3);
         check(key(editor, '}') && getSelection().toString() === 'one',
