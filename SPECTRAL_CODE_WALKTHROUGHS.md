@@ -18,7 +18,8 @@ lines or indentation from the illustrations. Follow “Preserve the source”
 and test the actual save on a disposable pair when VS Code is available.
 Pick one revealing example and follow its values through the code.
 Put each explanation beside the decision it explains. Include a diagram,
-selective highlights and clickable Spectral notes. Add a browser interaction
+selective highlights and clickable Spectral notes. Where it saves searching,
+link an existing diagram label to the exact source expression. Add a browser interaction
 when it lets the reader test a prediction. Provide a useful static version too.
 
 Use the current files, not remembered line numbers. Check the source, the
@@ -78,6 +79,26 @@ Create `foo.js.html` beside `foo.js`. Keep the complete original filename. For `
 | Spectral Web in VS Code | The custom editor loads `#editor`’s inner HTML into its own webview. It supplies its own styles, scripts and note handling |
 
 **Save behaviour matters.** The extension rebuilds the outer HTML when it saves. A custom script, header or stylesheet outside `#editor` can disappear. Keep the core diagrams, code, native note buttons and essential inline styles inside `#editor`. For a durable interactive edition, keep the generator and its input data, or also save a separate `foo.js.walkthrough.html` for the browser. If the companion has since been edited, merge from the current rich layer before regenerating.
+
+### Link a diagram label to the code it explains
+
+Use an internal hyperlink when a reader would otherwise have to hunt for the implementation. In a k-d tree walkthrough, a reader looking at “next axis” in the construction diagram may wonder where the axis actually changes. Link those words to the specific `(idx+1)%dim` in the recursive call being illustrated. The expression occurs in both child calls, so resolve the destination within the intended call. Labels beside code that is already obvious can stay plain.
+
+**In Spectral**, select the destination expression first and invoke **Set Target** (or `target("kd-left-next-axis")` in JS Cmd). Then select the existing words in the inline SVG label and invoke **Link** (or `link("kd-left-next-axis")`). Clicking the label selects the marked code. The same workflow can lead from a source token back to an SVG text selection when the reader’s question starts in the code.
+
+**In a generator**, give the existing source span a unique, stable ID. Inside the SVG, wrap the existing label characters with an SVG anchor. These fragments occupy two different places in `#editor`:
+
+```html
+<span id="kd-left-next-axis">(idx+1)%dim</span>
+```
+
+```svg
+<text x="12" y="24"><a href="#kd-left-next-axis" data-select-id="kd-left-next-axis" text-decoration="underline">next axis</a></text>
+```
+
+The fragment `href` supports browser navigation. Spectral uses the matching `data-select-id` to select the target. Keep the label’s original coordinates, styled `tspan` elements and transforms. Reuse existing target IDs when enriching an edited companion. A diagram caption belongs inside the SVG. On the code side, wrap the exact escaped source slice so the link adds zero characters to the compiler’s view.
+
+**Verify the jump.** Click each new link in the intended reader. In Spectral, check that it selects the intended occurrence, then repeat after saving and reopening a disposable copy. Check that every target ID resolves exactly once and run the source-preservation check below.
 
 ### Preserve the source
 
