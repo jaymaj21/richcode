@@ -372,6 +372,23 @@ Draw the circle with radius `Math.sqrt(bestDist)` in the same units as the axes.
 
 The example also uncovered an indexing error. With six x values `[1, 4, 5, 6, 3, 2]`, `median` asks for index 3. Pivot 2 lands at index 1. The right recursion changes the absolute target via `mid - partition_idx` and returns index 2, value 3, instead of index 3, value 4. A note and two array snapshots let the reader verify this without changing the program.
 
+### Follow the five SVG links in the [illustrated k-d tree](./kdtree.js.html)
+
+Click **Two points** in the opening sentence to see which two points the search never visits. The link selects **`x < 5`** in the tree diagram. That is the left subtree of D, containing A (1, 2) and B (3, 4).
+
+Why skip that side? For Q = (6, 2), D = (5, 2) sets the best squared distance to 1. The search visits the right subtree first (E, then C). Back at D, the squared distance to the split is also 1. The guard `dx * dx >= result.bestDist` succeeds. Every point with `x < 5` is already more than one unit from Q horizontally, so neither A nor B can improve the answer.
+
+In the construction diagram, click the four underlined words in “left and right children inherit the next axis” to follow the two recursive calls in [`make_tree`](./kdtree.js).
+
+| Click | Selected code |
+| --- | --- |
+| **left** | `left` in `medianNode.left` |
+| **right** | `right` in `medianNode.right` |
+| **next** | `(idx+1)%dim` in the left child’s call |
+| **axis** | `(idx+1)%dim` in the right child’s call |
+
+Try **next** and **axis** in succession. The same expression lights up in two different calls, showing that both children advance to the same next coordinate.
+
 ## Where to look if the implementation has changed
 
 The links below resolve from the root of [jaymaj21/richcode](https://github.com/jaymaj21/richcode). If you copy only the Markdown file, use the filenames to find the equivalent files in an approved local checkout. No source needs to leave your workplace.
