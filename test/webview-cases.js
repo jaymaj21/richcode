@@ -456,6 +456,38 @@
         check(mediaSave?.plainText === 'int answer = 42;', 'Ctrl+S excludes media text from compiler source');
         check(['Diagram title', 'Diagram label', 'Image label', 'Audio fallback', 'Video fallback']
             .every(label => mediaSave.editorHtml.includes(label)), 'Ctrl+S retains media content in the rich HTML companion');
+        api.setEditorHtml('int answer = 42;');
+        editor.focus();
+        getSelection().setBaseAndExtent(editor.firstChild, 4, editor.firstChild, 10);
+        const record = $('insert-audio-recording');
+        const requests = () => messages.filter(m => m.type === 'recordAudio');
+        const recorded = (requestId, fields) => window.dispatchEvent(new MessageEvent('message',
+            { data: { type: 'audioRecordingResult', requestId, ...fields } }));
+        record.click();
+        key(editor, 'l', { ctrlKey: true });
+        check(record.disabled && requests().length === 1, 'Only one microphone request while the dialog is open');
+        const firstRecording = requests()[0].requestId;
+        recorded(firstRecording, {});
+        check(!record.disabled && api.getHtml() === 'int answer = 42;', 'Cancel leaves the rich layer unchanged');
+        key(editor, 'l', { ctrlKey: true });
+        const secondRecording = requests().at(-1).requestId;
+        recorded(firstRecording, { error: 'Stale result' });
+        check(record.disabled && secondRecording !== firstRecording, 'Ctrl+L ignores stale recording replies');
+        recorded(secondRecording, { error: 'Microphone unavailable' });
+        check(!record.disabled && $('status').textContent.includes('Microphone unavailable')
+            && api.getHtml() === 'int answer = 42;', 'Recorder failures are visible and do not edit the document');
+        record.click();
+        getSelection().collapse(editor.firstChild, 0);
+        recorded(requests().at(-1).requestId, { dataUrl: 'data:audio/wav;base64,UklGRg==' });
+        const player = editor.querySelector('audio');
+        check(player?.controls && player.previousSibling.textContent === 'int answer'
+            && player.nextSibling.textContent === ' = 42;', 'Insert at original selection end without deleting selected code');
+        key(editor, 's', { ctrlKey: true });
+        const audioSave = messages.filter(m => m.type === 'saveAll').at(-1);
+        check(audioSave.plainText === 'int answer = 42;' && audioSave.editorHtml.includes('data:audio/wav;base64,UklGRg=='),
+            'Recording is saved only in the portable HTML companion');
+        await command('undo()');
+        check(api.getHtml() === 'int answer = 42;', 'Snapshot undo removes the recording');
         api.setEditorHtml('int <a href="#source">answer</a>'
             + '<button class="note-button" data-message="bm90ZQ==">N</button>'
             + '<button class="image-button-reveal">Reveal image</button>'

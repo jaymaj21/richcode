@@ -57,6 +57,19 @@ version. The script creates `demo/kdtree.js.html` and refuses to overwrite an ex
 
 This is intentionally a separate project from `Spectral_vscode`. That project explores a structured JSON-HLT model. This project explores the faster path: keep compatibility with `spectralMultiCursor.html` so functions from that file can be moved over incrementally.
 
+## Insert an audio recording
+
+When running from a source checkout, build the Java helper once with `npm run build:audio`
+in this folder (Maven and a JDK are required). Packaging the extension builds the
+helper automatically. Recording uses desktop Java from `JAVA_HOME` or your PATH.
+
+1. Put the caret where you want the player. A selection stays intact, with the player inserted after it.
+2. Press **Ctrl+L**, choose **Record audio** on the **Ctrl+B** toolbar, or run **Spectral Web: Insert Audio Recording** from the Command Palette.
+3. Choose **Start recording** to use the default microphone. In the Java dialog, choose **Stop and insert** or **Cancel**.
+4. Use the inline controls to listen. Press **Ctrl+S** to save the WAV inside the companion HTML. The recording travels with that file, leaving the source code free of audio markup.
+
+Use **+ Media** to embed a recording from a file instead.
+
 ## Recent standalone commands
 
 For AI/TCP content insertion, element inspection/editing and confirmed document

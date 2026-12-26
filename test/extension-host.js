@@ -35,6 +35,17 @@ exports.run = async () => {
     const proto = SpectralWebEditorProvider.prototype;
     const render = proto.getWebviewHtml;
     const originalSave = proto.saveDocumentAndRichLayer;
+    const originalRecorder = proto.runAudioRecorder;
+    // Same 16 kHz mono mu-law WAV as Audio.saveVoiceRecording, with 0.25 s of silence.
+    const voice = Buffer.concat([
+        Buffer.from('52494646c70f000057415645666d74201200000007000100803e0000803e000001000800000064617461a10f0000', 'hex'),
+        Buffer.alloc(4001, 0xff)
+    ]);
+    let recordingFile;
+    proto.runAudioRecorder = async function (file) {
+        recordingFile = file;
+        await fs.writeFile(file, voice);
+    };
     let failRemoteSave = false;
     proto.saveDocumentAndRichLayer = async function (doc) {
         if (failRemoteSave) throw Error('Intentional test save failure');
@@ -110,6 +121,12 @@ exports.run = async () => {
         assert.match(await raw('save()'), /^Error: Intentional test save failure/);
         assert.equal(await fs.readFile(source.fsPath, 'utf8'), edited);
         failRemoteSave = false;
+        const beforeAudio = await remote('getText()');
+        await vscode.commands.executeCommand('spectralweb.insertAudioRecording');
+        await until(async () => (await remote('getHtml()')).includes('data:audio/wav;base64,' + voice.toString('base64')),
+            'command palette recording arrives in the active webview');
+        assert.equal(await remote('getText()'), beforeAudio);
+        await assert.rejects(fs.stat(path.dirname(recordingFile)), { code: 'ENOENT' });
         if (process.env.SPECTRAL_SVG_LAYOUT_FIXTURE) {
             const sample = extractEditorInnerHtml(await fs.readFile(process.env.SPECTRAL_SVG_LAYOUT_FIXTURE, 'utf8'));
             assert.ok(sample && sample.includes('<svg'), 'SVG layout fixture contains the rich editor');
@@ -154,6 +171,8 @@ exports.run = async () => {
             try { return (await remote('getDocumentInfo()')).includes('Fixture.java'); }
             catch { return false; }
         }, 'reopened TCP command server is ready');
+        await until(async () => (await remote('document.querySelector("#editor audio").duration > 0')) === 'true',
+            'VS Code decodes the embedded recording after reopening');
         const geometryAfter = JSON.parse(await remote(measure));
         assert.equal(geometryAfter.length, geometryBefore.length);
         geometryBefore.forEach((before, index) => {
@@ -172,6 +191,7 @@ exports.run = async () => {
         console.log('PASS: real TCP file insertion, inspection, errors, acknowledged save and reopen.');
     } finally {
         proto.getWebviewHtml = render;
+        proto.runAudioRecorder = originalRecorder;
         proto.saveDocumentAndRichLayer = originalSave;
         subscriptions.forEach(sub => sub.dispose());
         if (path.dirname(dir) === path.resolve(os.tmpdir()) && path.basename(dir).startsWith('spectral-host-')) {

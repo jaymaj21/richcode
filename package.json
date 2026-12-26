@@ -25,6 +25,10 @@
       {
         "command": "spectralweb.saveRichLayer",
         "title": "Spectral Web: Save Rich HTML Layer"
+      },
+      {
+        "command": "spectralweb.insertAudioRecording",
+        "title": "Spectral Web: Insert Audio Recording"
       }
     ],
     "customEditors": [
@@ -41,6 +45,8 @@
     ]
   },
   "scripts": {
+    "build:audio": "mvn -f SpectralMultimediaHelper/pom.xml package",
+    "vscode:prepublish": "npm run build:audio",
     "lint": "node --check extension.js && node --check media/editor.js && node --check media/latex.js && node --check test/command-catalog-tests.js && node --check lib/spectralwebCore.js && node --check cmd_client.js && node --check plugins/plugin_append_stamp.js && node --check plugins/plugin_cmd_server.js && node --check plugins/plugin_plantuml.js && node --check test/run-tests.js",
     "test": "node test/run-tests.js",
     "test:browser": "node test/parity-browser.js",

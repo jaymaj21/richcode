@@ -32,6 +32,12 @@ function activate(context) {
         await provider.saveActiveRichLayer();
     }));
 
+    context.subscriptions.push(vscode.commands.registerCommand('spectralweb.insertAudioRecording', () => {
+        const panel = [...provider.panelsByDocument.values()].find(panel => panel.active);
+        if (!panel) return vscode.window.showInformationMessage('Open a Spectral Web rich editor first.');
+        return panel.webview.postMessage({ type: 'insertAudioRecording' });
+    }));
+
     context.subscriptions.push(vscode.workspace.onDidSaveTextDocument(async (document) => {
         await provider.saveRichLayerForDocument(document);
     }));
@@ -69,6 +75,7 @@ class SpectralWebEditorProvider {
 
         webviewPanel.webview.html = this.getWebviewHtml(webviewPanel.webview, document, editorHtml);
 
+        const lifetime = new AbortController();
         webviewPanel.webview.onDidReceiveMessage(async (message) => {
             if (!message || typeof message.type !== 'string') {
                 return;
@@ -133,6 +140,11 @@ class SpectralWebEditorProvider {
                 return;
             }
 
+            if (message.type === 'recordAudio') {
+                await this.handleAudioRecording(webviewPanel.webview, message.requestId, lifetime.signal);
+                return;
+            }
+
             if (message.type === 'readSvgFile') {
                 await this.handleReadSvgFile(webviewPanel.webview, document, message);
                 return;
@@ -176,6 +188,7 @@ class SpectralWebEditorProvider {
         });
 
         webviewPanel.onDidDispose(() => {
+            lifetime.abort();
             this.stopCommandServersForDocument(key);
             this.panelsByDocument.delete(key);
             changeSubscription.dispose();
@@ -264,6 +277,55 @@ class SpectralWebEditorProvider {
             // Missing companion files are normal.
         }
         return textToSpectralHtml(document.getText());
+    }
+
+    async handleAudioRecording(webview, requestId, signal) {
+        const result = { type: 'audioRecordingResult', requestId };
+        if (this.recordingAudio) {
+            return webview.postMessage({ ...result, error: 'Another recording is in progress.' });
+        }
+        this.recordingAudio = true;
+        try {
+            const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'spectralweb-audio-'));
+            try {
+                const file = path.join(dir, 'recording.wav');
+                await this.runAudioRecorder(file, signal);
+                // Cancel and closing the Java dialog both exit successfully without a file.
+                if (!signal.aborted && fs.existsSync(file)) {
+                    const wav = await fs.promises.readFile(file);
+                    if (!wav.length) throw new Error('No audio captured.');
+                    result.dataUrl = 'data:audio/wav;base64,' + wav.toString('base64');
+                }
+            } finally {
+                await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+            }
+        } catch (error) {
+            result.error = error.message;
+        } finally {
+            this.recordingAudio = false;
+        }
+        if (!signal.aborted) await webview.postMessage(result);
+    }
+
+    async runAudioRecorder(file, signal) {
+        const jar = path.join(this.context.extensionUri.fsPath, 'SpectralMultimediaHelper', 'target', 'SpectralMultimediaHelper.jar');
+        if (!fs.existsSync(jar)) {
+            throw new Error('Missing SpectralMultimediaHelper.jar. Run npm run build:audio in the extension folder.');
+        }
+        // The webview can also be scripted. Require a native user action before opening the mic.
+        const start = await vscode.window.showInformationMessage(
+            'Record audio from the default microphone?', { modal: true }, 'Start recording');
+        if (start !== 'Start recording' || signal.aborted) return;
+        const java = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', 'java') : 'java';
+        // A broken Java launcher can hang before the Stop dialog appears. Only time out startup.
+        try {
+            await execFilePromise(java, ['-version'], { windowsHide: true, timeout: 10000, signal });
+        } catch {
+            throw new Error('Could not start Java. Set JAVA_HOME to a working JDK and restart VS Code.');
+        }
+        await execFilePromise(java, ['-jar', jar, 'record', file], {
+            cwd: path.dirname(file), windowsHide: true, signal
+        });
     }
 
     async handleReadSvgFile(webview, document, message) {
@@ -612,6 +674,7 @@ class SpectralWebEditorProvider {
         <button type="button" id="iconize-images" title="Replace selected images with reveal buttons" aria-label="Replace selected images with reveal buttons"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="m5 13 3-3 3 3 2-2 2 2m3 4h4m-2-2v4m-5 2h7"/></svg></button>
         <button type="button" id="scale-images" title="Scale selected or nearest image by percent" aria-label="Scale selected or nearest image by percent"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5M9 15l6-6m-4 0h4v4"/></svg></button>
         <button type="button" id="insert-media-file" title="Embed an image, audio, or video file">+ Media</button>
+        <button type="button" id="insert-audio-recording" title="Insert audio recording (Ctrl+L)">Record audio</button>
         <button type="button" id="insert-svg-file" title="Insert an editable inline SVG file">+ SVG</button>
         <input type="color" id="editorBgColor" title="Editor Background Color" value="#e3e3e3">
         <button type="button" id="set-default-font" title="Apply the chosen font and size as editor defaults">DF</button>

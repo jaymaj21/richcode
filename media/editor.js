@@ -50,6 +50,7 @@
     let imageViewerPopup = null;
     let imageViewerBody = null;
     let helpPopup = null;
+    let pendingAudioRecording = null;
     let mediaRecorder = null;
     let audioChunks = [];
     let videoMediaRecorder = null;
@@ -276,6 +277,7 @@
     document.getElementById('insert-media-file').addEventListener('click', () => {
         insertMediaFileAtSavedRange();
     });
+    document.getElementById('insert-audio-recording').addEventListener('click', insertAudioRecording);
 
     document.getElementById('copy-editor').addEventListener('click', async () => {
         try {
@@ -540,7 +542,7 @@
             showJsCommandPopup();
         } else if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'l') {
             event.preventDefault();
-            startRecording();
+            if (!event.repeat) insertAudioRecording();
         } else if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'i') {
             event.preventDefault();
             insertOrConvertHtml();
@@ -581,6 +583,10 @@
         }
         if (message.type === 'externalTextChanged') {
             setStatus('Plain source changed outside rich editor; rich HTML layer not merged.');
+        } else if (message.type === 'insertAudioRecording') {
+            insertAudioRecording();
+        } else if (message.type === 'audioRecordingResult') {
+            finishAudioRecording(message);
         } else if (message.type === 'svgFileReadResult') {
             handleSvgFileReadResult(message);
         } else if (message.type === 'fileContentReadResult') {
@@ -4501,6 +4507,40 @@
         button.setAttribute('aria-pressed', 'false');
         button.addEventListener('click', () => togglePopupSpeech(targetId));
         return button;
+    }
+
+    function insertAudioRecording() {
+        if (pendingAudioRecording) return;
+        saveEditorRange();
+        const range = getInsertionRange() || document.createRange();
+        if (!editor.contains(range.commonAncestorContainer)) range.selectNodeContents(editor);
+        // Preserve selected source text and the insertion point across the native dialogs.
+        range.collapse(false);
+        const requestId = crypto.randomUUID();
+        pendingAudioRecording = { requestId, range };
+        document.getElementById('insert-audio-recording').disabled = true;
+        setStatus('Use the Spectral recording dialog to stop and insert or cancel.');
+        vscode.postMessage({ type: 'recordAudio', requestId });
+    }
+
+    function finishAudioRecording(message) {
+        if (!pendingAudioRecording || pendingAudioRecording.requestId !== message.requestId) return;
+        const { range } = pendingAudioRecording;
+        pendingAudioRecording = null;
+        document.getElementById('insert-audio-recording').disabled = false;
+        if (message.error) return setStatus('Recording failed: ' + message.error);
+        if (!message.dataUrl) return setStatus('Recording cancelled.');
+
+        const audio = document.createElement('audio');
+        audio.controls = true;
+        audio.preload = 'metadata';
+        audio.src = message.dataUrl;
+        audio.setAttribute('style', 'width: 220px; height: 28px; vertical-align: middle;');
+        saveSnapshot();
+        editor.focus();
+        insertNodeAtRange(audio, range);
+        sendChangeNow();
+        setStatus('Audio recording inserted. Press Ctrl+S to save.');
     }
 
     function startRecording() {
@@ -10286,6 +10326,7 @@
         insertSvg,
         insertSvgCode,
         insertSvgFile,
+        insertAudioRecording,
         readFileContent,
         renderPlantUmlSvg,
         startCmdServer: port => requestCmdServerControl('start', port),
